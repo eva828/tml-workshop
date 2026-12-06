@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hjson_edit::{HjsonDocument, RedNode, SyntaxKind};
 
@@ -53,6 +54,8 @@ impl CulturePrefix {
 }
 
 pub struct LocalizationFile {
+    path: String,
+    source: Arc<str>,
     culture_prefix: CulturePrefix,
     doc: HjsonDocument,
 }
@@ -71,9 +74,21 @@ impl LocalizationFile {
             .ok_or_else(|| LocalizationError::CultureNotFound(path.to_string()))?;
         let doc = HjsonDocument::parse(content)?;
         Ok(Self {
+            path: path.to_string(),
+            source: Arc::from(content),
             culture_prefix,
             doc,
         })
+    }
+
+    /// `parse` / `parse_with` に渡された取得元パスをそのまま返す。
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// パース時に渡された本文をそのまま返す。
+    pub fn source(&self) -> &str {
+        &self.source
     }
 
     pub fn culture_prefix(&self) -> &CulturePrefix {
@@ -240,6 +255,25 @@ pub(crate) mod util {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_and_source_return_parse_inputs() {
+        let loc = LocalizationFile::parse_with(
+            "Localization/en-US_Mods.Example.hjson",
+            "{ X: \"y\" }",
+            KNOWN_CULTURES,
+        )
+        .unwrap();
+        assert_eq!(loc.path(), "Localization/en-US_Mods.Example.hjson");
+        assert_eq!(loc.source(), "{ X: \"y\" }");
+    }
+
+    #[test]
+    fn path_is_preserved_by_parse_and_keeps_backslashes() {
+        let loc =
+            LocalizationFile::parse(r"Localization\en-US_Mods.Example.hjson", "{}").expect("parse");
+        assert_eq!(loc.path(), r"Localization\en-US_Mods.Example.hjson");
+    }
 
     #[test]
     fn flatten_includes_numeric_keyed_members() {
