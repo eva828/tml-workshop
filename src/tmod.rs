@@ -3,34 +3,53 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 
 const TMOD_MAGIC: &[u8; 4] = b"TMOD";
 
+/// `.tmod` アーカイブ内の1ファイル分のメタデータ。
 #[derive(Debug, Clone)]
 pub struct FileEntry {
+    /// アーカイブ内のファイル名（ディレクトリを含む）。
     pub name: String,
+    /// 展開後のバイト数。
     pub uncompressed_size: u32,
+    /// アーカイブ内の圧縮バイト数。無圧縮なら `uncompressed_size` と等しい。
     pub compressed_size: u32,
+    /// `.tmod` 先頭からデータまでのバイトオフセット。
     pub offset: u64,
 }
 
+/// `.tmod` のヘッダ情報。
 #[derive(Debug, Clone)]
 pub struct TmodHeader {
+    /// ビルドに使われた tModLoader のバージョン。
     pub tml_version: String,
+    /// mod 名。
     pub mod_name: String,
+    /// mod のバージョン。
     pub mod_version: String,
+    /// `.tmod` に記録された 20 バイトのハッシュ。
     pub hash: [u8; 20],
+    /// アーカイブ内のファイル一覧。
     pub entries: Vec<FileEntry>,
 }
 
+/// `.tmod` を読み出すリーダー。
+///
+/// ヘッダと各エントリのオフセットを解析し、必要なエントリだけを読み出せる。
+/// `R` は [`tokio::io::AsyncRead`] と [`tokio::io::AsyncSeek`] を実装する必要がある。
 pub struct TmodReader<R> {
     inner: R,
 }
 
 impl<R> TmodReader<R> {
+    /// 任意の非同期リーダーを包む。
     pub fn new(reader: R) -> Self {
         Self { inner: reader }
     }
 }
 
 impl<R: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin + Send> TmodReader<R> {
+    /// 先頭からヘッダを解析し、各エントリのデータ位置を計算する。
+    ///
+    /// 解析前にリーダーを先頭へシークする。
     pub async fn parse_header(&mut self) -> Result<TmodHeader, Error> {
         self.inner.seek(SeekFrom::Start(0)).await?;
 
@@ -87,6 +106,9 @@ impl<R: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin + Send> TmodReader<R
         })
     }
 
+    /// エントリのデータを読み出す。
+    ///
+    /// `compressed_size` と `uncompressed_size` が異なる場合は Deflate で展開する。
     pub async fn extract_file(&mut self, entry: &FileEntry) -> Result<Vec<u8>, Error> {
         self.inner.seek(SeekFrom::Start(entry.offset)).await?;
 
@@ -103,6 +125,9 @@ impl<R: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin + Send> TmodReader<R
         Ok(decompressed)
     }
 
+    /// エントリを UTF-8 テキストとして読み出す。
+    ///
+    /// 内容が UTF-8 でない場合は [`Error::Io`]（`InvalidData`）を返す。
     pub async fn extract_file_as_text(&mut self, entry: &FileEntry) -> Result<String, Error> {
         let bytes = self.extract_file(entry).await?;
         String::from_utf8(bytes)
@@ -161,14 +186,23 @@ async fn read_u32le<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Result<u
     Ok(u32::from_le_bytes(buf))
 }
 
+/// mod のバージョン。2〜4 個の数値をドットで区切った形式。
+///
+/// 2 要素・3 要素のバージョンは 0 で埋めて比較するため、`1.2` と `1.2.0` は等しい。
 #[derive(Debug, Clone, Copy)]
 pub enum Version {
+    /// `major.minor` 形式。
     Two(u32, u32),
+    /// `major.minor.patch` 形式。
     Three(u32, u32, u32),
+    /// `major.minor.patch.build` 形式。
     Four(u32, u32, u32, u32),
 }
 
 impl Version {
+    /// `1.2` / `1.2.3` / `1.2.3.4` 形式の文字列を解析する。
+    ///
+    /// 各要素は `u32` で、要素数が 2〜4 以外なら [`VersionError::Invalid`] を返す。
     pub fn parse(input: &str) -> Result<Self, VersionError> {
         let parts: Vec<&str> = input.split('.').collect();
         let nums: Vec<u32> = parts
