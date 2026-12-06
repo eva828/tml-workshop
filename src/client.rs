@@ -27,12 +27,17 @@ impl ProgressCallback for NoopProgress {
     fn on_write_progress(&self, _bytes: u64) {}
 }
 
+/// Steam Workshop / CDN に接続してアイテム情報・`.tmod`・ローカライズを取得するクライアント。
 pub struct WorkshopClient {
     downloader: Arc<CdnDownloader>,
     cache: VersionCache,
 }
 
 impl WorkshopClient {
+    /// tModLoader（AppID 1281930）のセッションを確立する。
+    ///
+    /// `cache` を渡すと CDN のマニフェストとチャンクをディスクにキャッシュする。
+    /// Steam への接続が必要。
     pub async fn connect(cache: Option<CdnCache>) -> Result<Self, Error> {
         let mut builder = Config::builder().app_id(APP_ID);
         if let Some(cache) = cache {
@@ -48,14 +53,17 @@ impl WorkshopClient {
         })
     }
 
+    /// バージョン解決用の [`VersionCache`] を差し替える。
     pub fn with_cache(self, cache: VersionCache) -> Self {
         Self { cache, ..self }
     }
 
+    /// バージョン解決キャッシュへの参照を返す。
     pub fn cache(&self) -> &VersionCache {
         &self.cache
     }
 
+    /// Workshop アイテムの詳細（タイトル・consumer_appid など）を取得する。
     pub async fn fetch_item_details(
         &self,
         item_id: ItemId,
@@ -63,6 +71,7 @@ impl WorkshopClient {
         Ok(self.downloader.fetch_item_details(item_id.raw()).await?)
     }
 
+    /// アイテムの最新マニフェスト ID を取得する。
     pub async fn fetch_latest_manifest_id(&self, item_id: ItemId) -> Result<ManifestId, Error> {
         let raw = self
             .downloader
@@ -71,6 +80,7 @@ impl WorkshopClient {
         Ok(ManifestId::new(raw))
     }
 
+    /// 指定したマニフェストのファイル一覧を取得する。
     pub async fn fetch_manifest_by_id(&self, manifest_id: ManifestId) -> Result<Manifest, Error> {
         Ok(self
             .downloader
@@ -78,6 +88,9 @@ impl WorkshopClient {
             .await?)
     }
 
+    /// マニフェストのエントリに対する `.tmod` リーダーを作る。
+    ///
+    /// 返した [`TmodReader`] でヘッダ解析やエントリ抽出を行う。
     pub fn reader_for(
         &self,
         entry: &ManifestEntry,
@@ -87,8 +100,8 @@ impl WorkshopClient {
         Ok(TmodReader::new(reader))
     }
 
-    /// Streams the full `.tmod` file (header + all entries) from the CDN
-    /// into `dest`, returning the total number of bytes written.
+    /// `.tmod` 全体（ヘッダと全エントリ）を CDN から `dest` へストリームし、
+    /// 書き込んだバイト数を返す。
     pub async fn save_tmod(
         &self,
         entry: &ManifestEntry,
@@ -100,6 +113,9 @@ impl WorkshopClient {
         Ok(tokio::io::copy(&mut reader, &mut dest).await?)
     }
 
+    /// マニフェスト内の `.tmod` から最新の tModLoader バージョンのものを選ぶ。
+    ///
+    /// 複数ある場合は各ヘッダを読んで比較する。`.tmod` が無ければ `None`。
     pub async fn pick_latest_tmod(
         &self,
         manifest: &Manifest,
@@ -132,13 +148,21 @@ impl WorkshopClient {
         }
     }
 
+    /// slug（アイテム名）から Workshop アイテム ID を検索する。
+    ///
+    /// 該当が 0 件または複数件の場合はエラーになる。
     pub async fn find_item_by_slug(&self, slug: &str) -> Result<ItemId, Error> {
         let raw = self.downloader.fetch_item_id_by_slug(APP_ID, slug).await?;
         Ok(ItemId::new(raw))
     }
 
-    /// マニフェストから .tmod を開き、指定カルチャの .hjson をファイル名順に読み込む。
-    /// カルチャは引数の文字列と完全一致で判定するため、KNOWN_CULTURES に無い値も使える。
+    /// マニフェストから `.tmod` を開き、指定カルチャの `.hjson` をファイル名順に読み込む。
+    ///
+    /// カルチャは引数の文字列と完全一致で判定するため、[`KNOWN_CULTURES`] に無い値も使える。
+    /// 該当ファイルが無ければ [`Error::LocalizationNotFound`]、`.tmod` が無ければ
+    /// [`Error::NoTmodEntry`]、パースに失敗した場合は [`Error::LocalizationParse`] を返す。
+    ///
+    /// [`KNOWN_CULTURES`]: crate::KNOWN_CULTURES
     pub async fn load_localization(
         &self,
         manifest_id: ManifestId,
@@ -191,6 +215,10 @@ impl WorkshopClient {
         Ok(Some(version))
     }
 
+    /// バージョンからマニフェスト ID を解決する。
+    ///
+    /// 一致するバージョンが無ければ [`SteamVentError::Workshop`]（`VersionNotFound`）を
+    /// 含む [`Error::Cdn`] を返す。
     pub async fn find_version(
         &self,
         item_id: ItemId,
@@ -212,6 +240,9 @@ impl WorkshopClient {
         Err(SteamVentError::Workshop(WorkshopError::VersionNotFound(version.to_string())).into())
     }
 
+    /// アイテムのバージョンを新しい順に列挙する。
+    ///
+    /// `limit` は取得するバージョン数の上限。各バージョンの `.tmod` ヘッダを読むため時間がかかる。
     pub async fn list_versions(
         &self,
         item_id: ItemId,

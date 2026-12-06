@@ -5,21 +5,31 @@ use hjson_edit::{HjsonDocument, RedNode, SyntaxKind};
 
 use crate::error::LocalizationError;
 
+/// `parse` が既定で認識するカルチャー一覧。
+///
+/// `parse_with` と `WorkshopClient::load_localization` は任意のカルチャー文字列を指定できる。
 pub const KNOWN_CULTURES: &[&str] = &[
     "en-US", "de-DE", "it-IT", "fr-FR", "zh-Hans", "es-ES", "ru-RU", "pt-BR", "pl-PL",
 ];
 
+/// パスから検出したカルチャーと、キーに前置するパス部分。
 #[derive(Debug, Clone)]
 pub struct CulturePrefix {
+    /// 検出したカルチャー（例: `en-US`）。
     pub culture: String,
+    /// キーに前置するパス部分（例: `Mods.Example`）。カルチャーのみのファイルでは空。
     pub prefix: String,
 }
 
 impl CulturePrefix {
+    /// 既定の [`KNOWN_CULTURES`] でパスからカルチャーを判定する。
     pub fn parse(path: &str) -> Option<Self> {
         Self::parse_with(path, KNOWN_CULTURES)
     }
 
+    /// 指定したカルチャー一覧でパスからカルチャーを判定する。
+    ///
+    /// 見つからなければ `None`。パス中の `_` と `/` の両方の区切りを扱う。
     pub fn parse_with(path: &str, cultures: &[&str]) -> Option<Self> {
         use std::path::Path;
 
@@ -56,16 +66,22 @@ impl CulturePrefix {
 /// 1-based、両端を含む行範囲。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LineRange {
+    /// 開始行（1-based、含む）。
     pub start: u32,
+    /// 終了行（1-based、含む）。
     pub end: u32,
 }
 
 /// ソース上の位置を伴うフラット化エントリ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocatedEntry {
+    /// カルチャープレフィックスを含む平坦化キー。
     pub key: String,
+    /// デコード済みの文字列値。
     pub value: String,
+    /// キーの開始行（1-based）。配列要素は値の開始行。
     pub key_line: u32,
+    /// 値の開始行から最終バイトを含む行まで。
     pub value_range: LineRange,
 }
 
@@ -78,6 +94,9 @@ struct RawEntry {
     value_end: usize,
 }
 
+/// 1つの HJSON ローカライズファイル。
+///
+/// パス・本文・検出したカルチャー・パース済みの AST を保持する。
 pub struct LocalizationFile {
     path: String,
     source: Arc<str>,
@@ -86,10 +105,17 @@ pub struct LocalizationFile {
 }
 
 impl LocalizationFile {
+    /// 既定の [`KNOWN_CULTURES`] でパスからカルチャーを判定してパースする。
+    ///
+    /// パスは [`LocalizationFile::path`] でそのまま取得できる。
     pub fn parse(path: &str, content: &str) -> Result<Self, LocalizationError> {
         Self::parse_with(path, content, KNOWN_CULTURES)
     }
 
+    /// 指定したカルチャー一覧でパスからカルチャーを判定してパースする。
+    ///
+    /// カルチャーを判定できない場合は [`LocalizationError::CultureNotFound`]、
+    /// HJSON のパースに失敗した場合は [`LocalizationError::HjsonParse`] を返す。
     pub fn parse_with(
         path: &str,
         content: &str,
@@ -116,11 +142,16 @@ impl LocalizationFile {
         &self.source
     }
 
+    /// 検出したカルチャーとキー前置きを返す。
     pub fn culture_prefix(&self) -> &CulturePrefix {
         &self.culture_prefix
     }
 
-    /// キーと値を平坦化する。`flatten_with_locations` と同じキー・値になる。
+    /// キーと値を平坦化する。
+    ///
+    /// キーはカルチャープレフィックスを前置し、配列は `Items.0` のような添字キーになる。
+    /// 値は文字列スカラーだけで、数値・真偽値・null は含まない。重複キーは最後の値を採用する。
+    /// キーと値の組は [`LocalizationFile::flatten_with_locations`] と同じになる。
     pub fn flatten(&self) -> Result<HashMap<String, String>, LocalizationError> {
         Ok(self
             .project()
@@ -130,6 +161,9 @@ impl LocalizationFile {
     }
 
     /// キーごとにキーの行と値の行範囲を伴って平坦化する。
+    ///
+    /// 行番号は 1-based で、[`LineRange`] は両端を含む。複数行のブロック文字列は
+    /// 開始行から終了行までを返す。順序は文書順（重複キーは最後の位置）。
     pub fn flatten_with_locations(&self) -> Result<Vec<LocatedEntry>, LocalizationError> {
         let line_starts = line_starts(&self.source);
         Ok(self
@@ -149,7 +183,7 @@ impl LocalizationFile {
             .collect())
     }
 
-    /// ファイルのルート値を HjsonValue として返す（配列・数値なども構造を保持）。
+    /// パースした HJSON 文書を返す。配列・数値なども構造を保持する。
     pub fn document(&self) -> &HjsonDocument {
         &self.doc
     }
