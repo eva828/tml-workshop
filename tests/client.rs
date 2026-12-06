@@ -439,6 +439,7 @@ async fn load_localization_extracts_en_us_and_ja_jp() {
     );
     assert_eq!(en_us[0].culture_prefix().culture, "en-US");
     assert_eq!(en_us[0].culture_prefix().prefix, "Mods.ExternalLocalizer");
+    assert!(!en_us[0].flatten().expect("flatten").is_empty());
     assert_eq!(
         en_us[0]
             .flatten_with_locations()

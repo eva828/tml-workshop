@@ -157,14 +157,22 @@ impl LocalizationFile {
     fn project(&self) -> Vec<RawEntry> {
         let mut entries = Vec::new();
         for child in self.doc.syntax_root().children() {
-            if child.kind() == SyntaxKind::Value {
-                collect_value(
+            match child.kind() {
+                SyntaxKind::Value => collect_value(
                     &child,
                     &self.culture_prefix.prefix,
                     &mut Vec::new(),
                     usize::from(child.text_range().start()),
                     &mut entries,
-                );
+                ),
+                // ルートのブレースを省略した文書は Root -> Object になる。
+                SyntaxKind::Object => collect_object(
+                    &child,
+                    &self.culture_prefix.prefix,
+                    &mut Vec::new(),
+                    &mut entries,
+                ),
+                _ => {}
             }
         }
         dedupe_last(entries)
@@ -432,6 +440,7 @@ mod tests {
         );
         let flat = file.flatten().unwrap();
         let located = file.flatten_with_locations().unwrap();
+        assert!(!flat.is_empty());
         let located_flat: HashMap<String, String> = located
             .iter()
             .map(|entry| (entry.key.clone(), entry.value.clone()))
@@ -530,6 +539,59 @@ mod tests {
         .expect("parse");
         assert_eq!(file.culture_prefix().culture, "ja-JP");
         assert_eq!(file.culture_prefix().prefix, "Mods.Example");
+    }
+
+    #[test]
+    fn flatten_reads_braceless_root_object() {
+        let flat = loc(
+            "Localization/en-US_Mods.Example.hjson",
+            "Chat:\n{\n  0: \"Oink\"\n  1: \"Squeal\"\n}\nItems: [\"a\", \"b\"]\n",
+        )
+        .flatten()
+        .unwrap();
+        assert_eq!(
+            flat.get("Mods.Example.Chat.0").map(String::as_str),
+            Some("Oink")
+        );
+        assert_eq!(
+            flat.get("Mods.Example.Chat.1").map(String::as_str),
+            Some("Squeal")
+        );
+        assert_eq!(
+            flat.get("Mods.Example.Items.0").map(String::as_str),
+            Some("a")
+        );
+        assert_eq!(
+            flat.get("Mods.Example.Items.1").map(String::as_str),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn flatten_with_locations_reads_braceless_root_with_comment() {
+        let located = loc(
+            "Localization/en-US.hjson",
+            "// header\nA: \"x\"\nB:\n{\n  C: \"y\"\n}\n",
+        )
+        .flatten_with_locations()
+        .unwrap();
+        assert_eq!(
+            located,
+            vec![
+                LocatedEntry {
+                    key: "A".to_string(),
+                    value: "x".to_string(),
+                    key_line: 2,
+                    value_range: LineRange { start: 2, end: 2 },
+                },
+                LocatedEntry {
+                    key: "B.C".to_string(),
+                    value: "y".to_string(),
+                    key_line: 5,
+                    value_range: LineRange { start: 5, end: 5 },
+                },
+            ]
+        );
     }
 
     #[test]
