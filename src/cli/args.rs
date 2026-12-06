@@ -8,13 +8,25 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
     author,
     version,
     about = "Download and inspect tModLoader Steam Workshop items",
-    long_about = None
+    long_about = "Download and inspect tModLoader Steam Workshop items.\n\n<ITEM> is a numeric Workshop item ID or a slug (item name). Non-numeric values are searched by slug; zero or multiple matches are errors.\n\nA connection to Steam is required. On failure the command prints 'error: ...' to stderr and exits with code 1.",
+    after_long_help = "Examples:\n  tml-workshop info ExternalLocalizer\n  tml-workshop versions ExternalLocalizer --limit 5\n  tml-workshop download ExternalLocalizer --extract\n  tml-workshop localize ExternalLocalizer --culture ja-JP --format json"
 )]
 pub struct Cli {
-    #[arg(short, long, global = true, help = "Enable verbose logging to stderr")]
+    #[arg(
+        short,
+        long,
+        global = true,
+        help = "Enable verbose logging to stderr",
+        long_help = "Enable debug logging to stderr. RUST_LOG takes precedence when it is set."
+    )]
     pub verbose: bool,
 
-    #[arg(long, global = true, help = "Disable the global cache")]
+    #[arg(
+        long,
+        global = true,
+        help = "Disable the global cache",
+        long_help = "Disable the on-disk cache for CDN manifests and chunks. The cache is stored in TML_WORKSHOP_CACHE_DIR if set, otherwise under the OS cache directory in 'tml-workshop'."
+    )]
     pub no_cache: bool,
 
     #[command(subcommand)]
@@ -26,10 +38,21 @@ pub enum Command {
     /// Show details for a workshop item
     Info(InfoArgs),
     /// List the mod versions of a workshop item
+    #[command(
+        long_about = "List the mod versions of a workshop item.\n\nVersions are resolved from .tmod headers, so long histories take time."
+    )]
     Versions(VersionsArgs),
     /// Download a .tmod file from a workshop item
+    #[command(
+        long_about = "Download a .tmod file from a workshop item.\n\n--version and --manifest-id are mutually exclusive. The output path is a template; invalid path characters are errors. --extract writes every entry under <modname>/ next to the output file.",
+        after_long_help = "Examples:\n  tml-workshop download ExternalLocalizer\n  tml-workshop download ExternalLocalizer --version 0.1.14.11\n  tml-workshop download ExternalLocalizer --manifest-id 6272043491709940234\n  tml-workshop download ExternalLocalizer -o './output/{itemid}/{modversion}.tmod' --extract"
+    )]
     Download(DownloadArgs),
     /// Dump the localization files of a workshop item's mod
+    #[command(
+        long_about = "Dump the localization files of a workshop item's mod.\n\nOnly .hjson files whose name contains the culture string exactly are selected. The default is en-US; any culture string is accepted. Formats: hjson, json, csv, table. For hjson, multiple files are merged under their path prefixes and a single file is printed as-is. If no file matches, the command fails.",
+        after_long_help = "Examples:\n  tml-workshop localize ExternalLocalizer\n  tml-workshop localize ExternalLocalizer --culture ja-JP\n  tml-workshop localize ExternalLocalizer --format json\n  tml-workshop localize ExternalLocalizer --format csv"
+    )]
     Localize(LocalizeArgs),
 }
 
@@ -61,18 +84,31 @@ impl fmt::Display for ItemSpec {
 #[derive(Args, Debug)]
 pub struct InfoArgs {
     /// Workshop item ID (numeric) or slug (non-numeric)
-    #[arg(value_name = "ITEM")]
+    #[arg(
+        value_name = "ITEM",
+        help = "Workshop item ID (numeric) or slug (non-numeric)",
+        long_help = "Numeric values are used as Workshop item IDs. Non-numeric values are searched by slug; zero or multiple matches are errors."
+    )]
     pub item: ItemSpec,
 }
 
 #[derive(Args, Debug)]
 pub struct VersionsArgs {
     /// Workshop item ID (numeric) or slug (non-numeric)
-    #[arg(value_name = "ITEM")]
+    #[arg(
+        value_name = "ITEM",
+        help = "Workshop item ID (numeric) or slug (non-numeric)",
+        long_help = "Numeric values are used as Workshop item IDs. Non-numeric values are searched by slug; zero or multiple matches are errors."
+    )]
     pub item: ItemSpec,
 
     /// Maximum number of versions to list
-    #[arg(short, long)]
+    #[arg(
+        short,
+        long,
+        help = "Maximum number of versions to list",
+        long_help = "Maximum number of versions to list. If omitted, every available version is listed."
+    )]
     pub limit: Option<u32>,
 }
 
@@ -84,15 +120,31 @@ pub struct VersionsArgs {
 ))]
 pub struct DownloadArgs {
     /// Workshop item ID (numeric) or slug (non-numeric)
-    #[arg(value_name = "ITEM")]
+    #[arg(
+        value_name = "ITEM",
+        help = "Workshop item ID (numeric) or slug (non-numeric)",
+        long_help = "Numeric values are used as Workshop item IDs. Non-numeric values are searched by slug; zero or multiple matches are errors."
+    )]
     pub item: ItemSpec,
 
     /// Download the .tmod for this mod version
-    #[arg(long, group = "version_spec", value_name = "VERSION")]
+    #[arg(
+        long,
+        group = "version_spec",
+        value_name = "VERSION",
+        help = "Download the .tmod for this mod version",
+        long_help = "Download the .tmod for this mod version. Cannot be combined with --manifest-id."
+    )]
     pub version: Option<String>,
 
     /// Download the .tmod for this manifest ID
-    #[arg(long, group = "version_spec", value_name = "MANIFEST_ID")]
+    #[arg(
+        long,
+        group = "version_spec",
+        value_name = "MANIFEST_ID",
+        help = "Download the .tmod for this manifest ID",
+        long_help = "Download the .tmod for this manifest ID. Cannot be combined with --version."
+    )]
     pub manifest_id: Option<u64>,
 
     /// Output path template. Supported placeholders:
@@ -101,12 +153,18 @@ pub struct DownloadArgs {
         short,
         long,
         default_value = "./output/{modname}.tmod",
-        value_name = "TEMPLATE"
+        value_name = "TEMPLATE",
+        help = "Output path template. Supported placeholders: {modname}, {modversion}, {itemid}, {manifestid}",
+        long_help = "Output path template. Placeholders: {modname}, {modversion}, {itemid}, {manifestid}. Default: ./output/{modname}.tmod. Values with invalid path characters are rejected."
     )]
     pub output: String,
 
     /// Extract the .tmod contents into the output directory
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Extract the .tmod contents into the output directory",
+        long_help = "Extract the .tmod contents into a directory named after the mod next to the output file. Entry names that are absolute or contain '..' are rejected."
+    )]
     pub extract: bool,
 }
 
@@ -118,30 +176,106 @@ pub struct DownloadArgs {
 ))]
 pub struct LocalizeArgs {
     /// Workshop item ID (numeric) or slug (non-numeric)
-    #[arg(value_name = "ITEM")]
+    #[arg(
+        value_name = "ITEM",
+        help = "Workshop item ID (numeric) or slug (non-numeric)",
+        long_help = "Numeric values are used as Workshop item IDs. Non-numeric values are searched by slug; zero or multiple matches are errors."
+    )]
     pub item: ItemSpec,
 
     /// Dump the localization for this mod version
-    #[arg(long, group = "version_spec", value_name = "VERSION")]
+    #[arg(
+        long,
+        group = "version_spec",
+        value_name = "VERSION",
+        help = "Dump the localization for this mod version",
+        long_help = "Dump the localization for this mod version. Cannot be combined with --manifest-id."
+    )]
     pub version: Option<String>,
 
     /// Dump the localization for this manifest ID
-    #[arg(long, group = "version_spec", value_name = "MANIFEST_ID")]
+    #[arg(
+        long,
+        group = "version_spec",
+        value_name = "MANIFEST_ID",
+        help = "Dump the localization for this manifest ID",
+        long_help = "Dump the localization for this manifest ID. Cannot be combined with --version."
+    )]
     pub manifest_id: Option<u64>,
 
     /// Output format
-    #[arg(short, long, value_enum, default_value = "hjson")]
+    #[arg(
+        short,
+        long,
+        value_enum,
+        default_value = "hjson",
+        help = "Output format",
+        long_help = "Output format: hjson (default), json, csv, or table."
+    )]
     pub format: OutputFormat,
 
     /// Only include entries for this culture (e.g. ja-JP)
-    #[arg(long, default_value = "en-US")]
+    #[arg(
+        long,
+        default_value = "en-US",
+        help = "Only include entries for this culture (e.g. ja-JP)",
+        long_help = "Only include .hjson files whose name contains this culture exactly (e.g. ja-JP). Default: en-US. Any culture string is accepted."
+    )]
     pub culture: String,
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFormat {
+    /// HJSON (default).
     Hjson,
+    /// JSON keyed by file path.
     Json,
+    /// CSV with path, culture, prefix, key, and value columns.
     Csv,
+    /// Aligned table with path, culture, key, and value columns.
     Table,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn top_level_long_help_covers_item_resolution() {
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains("slug"));
+        assert!(help.contains("code 1"));
+    }
+
+    #[test]
+    fn download_long_help_covers_template_and_extract() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("download")
+            .expect("download")
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("{modname}"));
+        assert!(help.contains("--manifest-id"));
+        assert!(help.contains(".."));
+    }
+
+    #[test]
+    fn localize_long_help_covers_culture_and_merge() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("localize")
+            .expect("localize")
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("en-US"));
+        assert!(help.contains("merged"));
+        assert!(help.contains("ja-JP"));
+    }
 }
