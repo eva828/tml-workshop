@@ -414,3 +414,60 @@ async fn save_tmod_writes_valid_tmod_file() {
     // 6. 一時ファイルを削除
     let _ = tokio::fs::remove_file(&cache_path).await;
 }
+
+/// load_localization が指定カルチャの hjson をファイル名順に返すことを検証
+#[tokio::test]
+async fn load_localization_extracts_en_us_and_ja_jp() {
+    let manifest_id = ManifestId::new(MANIFEST_ID);
+    // 1. 接続
+    let client = WorkshopClient::connect(None).await.expect("connect");
+
+    // 2. en-US は KNOWN_CULTURES に含まれるカルチャとして取得
+    let en_us = tokio::time::timeout(
+        Duration::from_secs(120),
+        client.load_localization(manifest_id, "en-US"),
+    )
+    .await
+    .expect("load_localization (en-US) timed out")
+    .expect("load_localization (en-US)");
+
+    // 3. パス・カルチャ・prefix・位置付き件数を検証
+    assert_eq!(en_us.len(), 1);
+    assert_eq!(
+        en_us[0].path(),
+        "Localization/en-US_Mods.ExternalLocalizer.hjson"
+    );
+    assert_eq!(en_us[0].culture_prefix().culture, "en-US");
+    assert_eq!(en_us[0].culture_prefix().prefix, "Mods.ExternalLocalizer");
+    assert_eq!(
+        en_us[0]
+            .flatten_with_locations()
+            .expect("flatten_with_locations")
+            .len(),
+        en_us[0].flatten().expect("flatten").len()
+    );
+
+    // 4. ja-JP は KNOWN_CULTURES に無いカルチャでも取得できる
+    let ja_jp = tokio::time::timeout(
+        Duration::from_secs(120),
+        client.load_localization(manifest_id, "ja-JP"),
+    )
+    .await
+    .expect("load_localization (ja-JP) timed out")
+    .expect("load_localization (ja-JP)");
+
+    // 5. ファイル名順とカルチャを検証
+    let paths: Vec<&str> = ja_jp.iter().map(|file| file.path()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "Localization/ja-JP.hjson",
+            "Localization/ja-JP_Mods.ExternalLocalizer.hjson",
+        ]
+    );
+    assert!(
+        ja_jp
+            .iter()
+            .all(|file| file.culture_prefix().culture == "ja-JP")
+    );
+}
