@@ -75,8 +75,7 @@ tml-workshop localize ExternalLocalizer --format table
 ### localize
 
 - `-f/--format`: `hjson`（既定）/ `json` / `csv` / `table`。
-- `--culture`: 抽出するカルチャー（既定 `en-US`）。
-  `en-US`, `de-DE`, `it-IT`, `fr-FR`, `zh-Hans`, `es-ES`, `ru-RU`, `pt-BR`, `pl-PL`, `zh-Hant`, `tr-TR`, `uk-UA`, `ko-KR`, `ja-JP`, `vi-VN`, `th-TH`, `pt-PT`, `cs-CZ`, `hu-HU`, `sv-SE`, `nl-NL`, `nb-NO`, `da-DK`, `fi-FI`, `ro-RO`, `el-GR`, `hr-HR`, `sk-SK`, `sr-SR`, `bg-BG`, `ar-SA`, `he-IL`, `id-ID`, `ms-MY` の 34 種類。
+- `--culture`: 抽出するカルチャー（既定 `en-US`）。ファイル名中のカルチャー表記と完全一致する `.hjson` を対象にする（例 `en-US`, `ja-JP`。任意の文字列を指定できる）。
 - `hjson` では、カルチャーに一致するファイルをファイル名の prefix（例 `Mods.ExternalLocalizer`）配下に 1 つの文書へマージして出力する。ファイルが 1 つだけなら中身をそのまま出力する。
 - 指定したカルチャーのファイルが 1 つも無い場合はエラーになる。
 
@@ -103,7 +102,7 @@ CDN から取得したマニフェストとチャンクをディスクにキャ�
 CLI と同じ処理をライブラリから呼べる。`WorkshopClient` は接続時に tModLoader（AppID 1281930）のセッションを確立する。
 
 ```rust
-use tml_workshop::{LocalizationFile, Version, WorkshopClient};
+use tml_workshop::{Version, WorkshopClient};
 
 #[tokio::main]
 async fn main() -> Result<(), tml_workshop::Error> {
@@ -119,36 +118,31 @@ async fn main() -> Result<(), tml_workshop::Error> {
         println!("{version}");
     }
 
-    // バージョン → マニフェスト ID → そのマニフェストで最新の .tmod
+    // マニフェスト ID → .tmod 内の指定カルチャーのローカライズ
     let manifest_id = client.find_version(item_id, Version::parse("0.1.14.11")?).await?;
-    let manifest = client.fetch_manifest_by_id(manifest_id).await?;
-    let entry = client
-        .pick_latest_tmod(&manifest)
-        .await?
-        .expect("manifest has no .tmod entry");
-
-    // ヘッダは CDN から必要な範囲だけ取得してパースされる
-    let mut tmod = client.reader_for(&entry)?;
-    let header = tmod.parse_header().await?;
-    println!(
-        "{} {} (tModLoader {})",
-        header.mod_name, header.mod_version, header.tml_version
-    );
-
-    // 展開せずに .tmod 内のローカライズを直接読む
-    let target = "Localization/en-US_Mods.ExternalLocalizer.hjson";
-    if let Some(localization) = header.entries.iter().find(|e| e.name == target) {
-        let text = tmod.extract_file_as_text(localization).await?;
-        let loc = LocalizationFile::parse(&localization.name, &text)?;
-        println!("culture: {}", loc.culture_prefix().culture);
-        for (key, value) in loc.flatten()? {
-            println!("{key} = {value}");
+    let files = client.load_localization(manifest_id, "ja-JP").await?;
+    for file in &files {
+        println!("{} ({})", file.path(), file.culture_prefix().prefix);
+        for entry in file.flatten_with_locations()? {
+            println!(
+                "{} = {} (key line {}, value lines {}..={})",
+                entry.key,
+                entry.value,
+                entry.key_line,
+                entry.value_range.start,
+                entry.value_range.end,
+            );
         }
+        // 原文が必要なら file.source() を使う
     }
 
     Ok(())
 }
 ```
+
+- `load_localization(manifest_id, culture)` はマニフェストから `.tmod` を開き、指定カルチャーに完全一致する `.hjson` をファイル名順に返す。該当が無ければ `Error::LocalizationNotFound`、`.tmod` が無ければ `Error::NoTmodEntry` になる。
+- `LocalizationFile::path()` は取得元パス、`source()` はパース時の本文を返す。
+- `flatten()` はキー → 値の `HashMap`、`flatten_with_locations()` はキーの行と値の行範囲を持つ `LocatedEntry` を返す。配列は `Items.0` のような添字キーになる。パースエラーは `Error::LocalizationParse` にファイルパスを含む。
 
 - `.tmod` 全体を保存したい場合は `client.save_tmod(&entry, writer)`、内容を書き出したい場合は `TmodReader::extract_file` / `extract_file_as_text` を使う。
 - 非公開・削除済みなどでアイテム情報が取れない場合は `Error::is_workshop_item_unavailable()` で判別できる。
