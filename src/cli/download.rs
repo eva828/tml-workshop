@@ -4,7 +4,8 @@ use std::task::{Context, Poll};
 
 use indicatif::{ProgressBar, ProgressStyle};
 use tml_workshop::{
-    CdnCache, CdnRandomAccessReader, ItemId, ManifestId, TmodHeader, TmodReader, WorkshopClient,
+    CdnCache, CdnRandomAccessReader, Error, ItemId, ManifestId, TmodHeader, TmodReader,
+    WorkshopClient,
 };
 use tokio::io::AsyncWrite;
 
@@ -22,7 +23,7 @@ pub async fn run(args: DownloadArgs, cache: Option<CdnCache>) -> Result<(), CliE
     let entry = client
         .pick_latest_tmod(&manifest)
         .await?
-        .ok_or_else(|| CliError::msg(format!("no .tmod entry found in manifest {manifest_id}")))?;
+        .ok_or(Error::NoTmodEntry(manifest_id))?;
 
     let mut tmod = client.reader_for(&entry)?;
     let header = tmod.parse_header().await?;
