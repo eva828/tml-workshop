@@ -161,14 +161,7 @@ impl WorkshopClient {
         let mut files = Vec::with_capacity(entries.len());
         for entry in entries {
             let raw = tmod.extract_file_as_text(entry).await?;
-            let loc =
-                LocalizationFile::parse_with(&entry.name, &raw, &[culture]).map_err(|source| {
-                    Error::LocalizationParse {
-                        path: entry.name.clone(),
-                        source: Box::new(source),
-                    }
-                })?;
-            files.push(loc);
+            files.push(parse_localization_entry(entry, &raw, culture)?);
         }
         Ok(files)
     }
@@ -257,6 +250,19 @@ fn localization_entries<'a>(entries: &'a [FileEntry], culture: &str) -> Vec<&'a 
     selected
 }
 
+fn parse_localization_entry(
+    entry: &FileEntry,
+    raw: &str,
+    culture: &str,
+) -> Result<LocalizationFile, Error> {
+    LocalizationFile::parse_with(&entry.name, raw, &[culture]).map_err(|source| {
+        Error::LocalizationParse {
+            path: entry.name.clone(),
+            source: Box::new(source),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +327,19 @@ mod tests {
             entry("Localization/en-US.hjson"),
         ];
         assert_eq!(names(&entries, "en-US"), vec!["Localization/en-US.hjson"]);
+    }
+
+    #[test]
+    fn wraps_parse_errors_with_the_entry_path() {
+        let entry = entry("Localization/en-US_Mods.Example.hjson");
+        let error = parse_localization_entry(&entry, "{ a: 1, , b: 2 }", "en-US")
+            .err()
+            .expect("invalid hjson");
+
+        assert!(matches!(
+            &error,
+            Error::LocalizationParse { path, .. } if path == &entry.name
+        ));
+        assert!(error.to_string().contains(&entry.name));
     }
 }
