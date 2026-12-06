@@ -10,6 +10,16 @@ pub enum Error {
     Tmod(#[from] TmodError),
     #[error("Localization file error")]
     Localization(#[from] LocalizationError),
+    #[error("no .tmod entry found in manifest {0}")]
+    NoTmodEntry(crate::ManifestId),
+    #[error("no localization file found for culture {0}")]
+    LocalizationNotFound(String),
+    #[error("failed to parse localization '{path}': {source}")]
+    LocalizationParse {
+        path: String,
+        #[source]
+        source: Box<LocalizationError>,
+    },
     #[error("I/O error")]
     Io(#[from] std::io::Error),
     #[error("Version parse error")]
@@ -54,6 +64,40 @@ pub enum LocalizationError {
     CultureNotFound(String),
     #[error("HJSON parse error")]
     HjsonParse(#[from] hjson_edit::HjsonEditError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_tmod_message_matches_cli() {
+        let error = Error::NoTmodEntry(crate::ManifestId::new(42));
+        assert_eq!(error.to_string(), "no .tmod entry found in manifest 42");
+    }
+
+    #[test]
+    fn missing_localization_message_matches_cli() {
+        let error = Error::LocalizationNotFound("ja-JP".to_string());
+        assert_eq!(
+            error.to_string(),
+            "no localization file found for culture ja-JP"
+        );
+    }
+
+    #[test]
+    fn localization_parse_message_includes_path() {
+        let error = Error::LocalizationParse {
+            path: "Localization/ja-JP.hjson".to_string(),
+            source: Box::new(LocalizationError::HjsonParse(
+                hjson_edit::HjsonEditError::InputTooLong { len: 1, limit: 0 },
+            )),
+        };
+        assert_eq!(
+            error.to_string(),
+            "failed to parse localization 'Localization/ja-JP.hjson': HJSON parse error"
+        );
+    }
 }
 
 #[derive(Error, Debug)]
