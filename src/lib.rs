@@ -13,7 +13,7 @@ pub use cache::VersionCache;
 pub use client::WorkshopClient;
 pub use error::{Error, LocalizationError, TmodError, VersionError};
 pub use key::KeyParts;
-pub use localization::{CulturePrefix, KNOWN_CULTURES, LocalizationFile};
+pub use localization::{CulturePrefix, KNOWN_CULTURES, LineRange, LocalizationFile, LocatedEntry};
 pub use steam_vent_cdn::downloader::CdnRandomAccessReader;
 pub use steam_vent_cdn::downloader::{
     CdnCache, ChunkInfo, ItemDetails, Manifest, ManifestEntry, VersionInfo,

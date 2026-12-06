@@ -53,6 +53,31 @@ impl CulturePrefix {
     }
 }
 
+/// 1-based、両端を含む行範囲。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineRange {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// ソース上の位置を伴うフラット化エントリ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocatedEntry {
+    pub key: String,
+    pub value: String,
+    pub key_line: u32,
+    pub value_range: LineRange,
+}
+
+/// バイト範囲を保持する内部表現。行番号は `flatten_with_locations` で付与する。
+struct RawEntry {
+    key: String,
+    value: String,
+    key_offset: usize,
+    value_start: usize,
+    value_end: usize,
+}
+
 pub struct LocalizationFile {
     path: String,
     source: Arc<str>,
@@ -95,102 +120,158 @@ impl LocalizationFile {
         &self.culture_prefix
     }
 
+    /// キーと値を平坦化する。`flatten_with_locations` と同じキー・値になる。
     pub fn flatten(&self) -> Result<HashMap<String, String>, LocalizationError> {
-        let root = self.doc.syntax_root();
-        let mut result = HashMap::new();
-        let mut path = Vec::new();
-        collect_flat(root, &self.culture_prefix.prefix, &mut path, &mut result);
-        Ok(result)
+        Ok(self
+            .project()
+            .into_iter()
+            .map(|entry| (entry.key, entry.value))
+            .collect())
+    }
+
+    /// キーごとにキーの行と値の行範囲を伴って平坦化する。
+    pub fn flatten_with_locations(&self) -> Result<Vec<LocatedEntry>, LocalizationError> {
+        let line_starts = line_starts(&self.source);
+        Ok(self
+            .project()
+            .into_iter()
+            .map(|entry| LocatedEntry {
+                key: entry.key,
+                value: entry.value,
+                key_line: line_at(&line_starts, entry.key_offset),
+                value_range: LineRange {
+                    start: line_at(&line_starts, entry.value_start),
+                    // 値の最終バイトを含む行。行頭表はバイト位置だけで判定するため、
+                    // 最終バイトが多バイト文字の途中でも正しい行になる。
+                    end: line_at(&line_starts, entry.value_end.saturating_sub(1)),
+                },
+            })
+            .collect())
     }
 
     /// ファイルのルート値を HjsonValue として返す（配列・数値なども構造を保持）。
     pub fn document(&self) -> &HjsonDocument {
         &self.doc
     }
+
+    fn project(&self) -> Vec<RawEntry> {
+        let mut entries = Vec::new();
+        for child in self.doc.syntax_root().children() {
+            if child.kind() == SyntaxKind::Value {
+                collect_value(
+                    &child,
+                    &self.culture_prefix.prefix,
+                    &mut Vec::new(),
+                    usize::from(child.text_range().start()),
+                    &mut entries,
+                );
+            }
+        }
+        dedupe_last(entries)
+    }
 }
 
-fn collect_flat(
+fn collect_object(
     node: &RedNode,
     prefix: &str,
     path: &mut Vec<String>,
-    result: &mut HashMap<String, String>,
+    entries: &mut Vec<RawEntry>,
 ) {
-    match node.kind() {
-        SyntaxKind::Root | SyntaxKind::Object | SyntaxKind::Value => {
-            for child in node.children() {
-                collect_flat(&child, prefix, path, result);
-            }
+    for member in node.children() {
+        if member.kind() != SyntaxKind::Member {
+            continue;
         }
-        SyntaxKind::Member => {
-            let mut key: Option<String> = None;
-            let mut value_node: Option<RedNode> = None;
 
-            for child in node.children() {
-                if child.kind() == SyntaxKind::Key {
-                    key = util::extract_key_from_node(&child);
-                } else if child.kind() != SyntaxKind::Comma {
-                    value_node = Some(child);
-                }
+        let Some(key_node) = member
+            .children()
+            .find(|child| child.kind() == SyntaxKind::Key)
+        else {
+            continue;
+        };
+        let Some(key) = util::extract_key_from_node(&key_node) else {
+            continue;
+        };
+        let Some(value) = member
+            .children()
+            .find(|child| child.kind() == SyntaxKind::Value)
+        else {
+            continue;
+        };
+
+        path.push(key);
+        collect_value(
+            &value,
+            prefix,
+            path,
+            usize::from(key_node.text_range().start()),
+            entries,
+        );
+        path.pop();
+    }
+}
+
+fn collect_value(
+    node: &RedNode,
+    prefix: &str,
+    path: &mut Vec<String>,
+    key_offset: usize,
+    entries: &mut Vec<RawEntry>,
+) {
+    if let Some(inner) = node.children().next() {
+        match inner.kind() {
+            SyntaxKind::Object => {
+                collect_object(&inner, prefix, path, entries);
+                return;
             }
-
-            if let Some(k) = key {
-                path.push(k);
-                if let Some(vn) = value_node {
-                    match vn.kind() {
-                        SyntaxKind::Object => {
-                            for child in vn.children() {
-                                collect_flat(&child, prefix, path, result);
-                            }
-                        }
-                        SyntaxKind::Array => {
-                            let mut idx = 0usize;
-                            for child in vn.children() {
-                                if child.kind() == SyntaxKind::Value {
-                                    path.push(idx.to_string());
-                                    collect_flat(&child, prefix, path, result);
-                                    path.pop();
-                                    idx += 1;
-                                } else if child.kind() == SyntaxKind::String
-                                    || child.kind() == SyntaxKind::BlockString
-                                    || child.kind() == SyntaxKind::UnquotedString
-                                {
-                                    path.push(idx.to_string());
-                                    if let Some(val) = util::extract_string_from_node(&child) {
-                                        let key_str = build_key(prefix, path);
-                                        result.insert(key_str, val);
-                                    }
-                                    path.pop();
-                                    idx += 1;
-                                }
-                            }
-                        }
-                        _ => {
-                            if let Some(val) = util::extract_string_from_node(&vn) {
-                                let key_str = build_key(prefix, path);
-                                result.insert(key_str, val);
-                            } else {
-                                for child in vn.children() {
-                                    collect_flat(&child, prefix, path, result);
-                                }
-                            }
-                        }
+            SyntaxKind::Array => {
+                let mut index = 0usize;
+                for item in inner.children() {
+                    if item.kind() != SyntaxKind::Value {
+                        continue;
                     }
+                    // 配列要素のキーはソース上に存在しないため、値の開始位置をキー行にする。
+                    let item_offset = usize::from(item.text_range().start());
+                    path.push(index.to_string());
+                    collect_value(&item, prefix, path, item_offset, entries);
+                    path.pop();
+                    index += 1;
                 }
-                path.pop();
+                return;
             }
-        }
-        SyntaxKind::String | SyntaxKind::BlockString | SyntaxKind::UnquotedString => {
-            if let Some(val) = util::extract_string_from_node(node) {
-                let key_str = build_key(prefix, path);
-                result.insert(key_str, val);
-            }
-        }
-        _ => {
-            for child in node.children() {
-                collect_flat(&child, prefix, path, result);
-            }
+            _ => {}
         }
     }
+
+    let Some(token) = node.first_token() else {
+        return;
+    };
+    let Some(value) = util::decode_token(&token) else {
+        return;
+    };
+
+    let range = token.text_range();
+    entries.push(RawEntry {
+        key: build_key(prefix, path),
+        value,
+        key_offset,
+        value_start: usize::from(range.start()),
+        value_end: usize::from(range.end()),
+    });
+}
+
+/// 重複キーは最後の出現の値・位置を残し、並びも最後の出現位置にする。
+fn dedupe_last(entries: Vec<RawEntry>) -> Vec<RawEntry> {
+    let mut last_index: HashMap<String, usize> = HashMap::new();
+    let mut slots: Vec<Option<RawEntry>> = Vec::with_capacity(entries.len());
+
+    for entry in entries {
+        if let Some(previous) = last_index.insert(entry.key.clone(), slots.len()) {
+            slots[previous] = None;
+        }
+        slots.push(Some(entry));
+    }
+
+    slots.into_iter().flatten().collect()
 }
 
 fn build_key(prefix: &str, path: &[String]) -> String {
@@ -201,13 +282,26 @@ fn build_key(prefix: &str, path: &[String]) -> String {
     }
 }
 
+/// 各行の開始バイト位置。`\n` だけを数えるため LF/CRLF のどちらでも同じ行番号になる。
+fn line_starts(source: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    starts.extend(
+        source
+            .bytes()
+            .enumerate()
+            .filter(|&(_, byte)| byte == b'\n')
+            .map(|(index, _)| index + 1),
+    );
+    starts
+}
+
+fn line_at(starts: &[usize], offset: usize) -> u32 {
+    starts.partition_point(|&start| start <= offset) as u32
+}
+
 pub(crate) mod util {
     use hjson_edit::ast::{QuoteStyle, token_column};
     use hjson_edit::{RedNode, RedToken, SyntaxKind};
-
-    pub fn extract_string_from_node(node: &RedNode) -> Option<String> {
-        decode_token(&node.first_token()?)
-    }
 
     /// HJSON ではキーは常に文字列扱いのため、パーサがキーとして許容する
     /// 数値・真偽値・null トークンもそのまま文字列として返す。
@@ -224,7 +318,7 @@ pub(crate) mod util {
         }
     }
 
-    fn decode_token(token: &RedToken) -> Option<String> {
+    pub(super) fn decode_token(token: &RedToken) -> Option<String> {
         let text = token.text();
 
         let quote_style = match token.kind() {
@@ -256,6 +350,10 @@ pub(crate) mod util {
 mod tests {
     use super::*;
 
+    fn loc(path: &str, content: &str) -> LocalizationFile {
+        LocalizationFile::parse_with(path, content, KNOWN_CULTURES).expect("parse")
+    }
+
     #[test]
     fn path_and_source_return_parse_inputs() {
         let loc = LocalizationFile::parse_with(
@@ -273,6 +371,165 @@ mod tests {
         let loc =
             LocalizationFile::parse(r"Localization\en-US_Mods.Example.hjson", "{}").expect("parse");
         assert_eq!(loc.path(), r"Localization\en-US_Mods.Example.hjson");
+    }
+
+    #[test]
+    fn flatten_includes_array_elements() {
+        let flat = loc(
+            "Localization/en-US_Mods.Example.hjson",
+            r#"{ Items: ["a", "b"] }"#,
+        )
+        .flatten()
+        .unwrap();
+        assert_eq!(
+            flat.get("Mods.Example.Items.0").map(String::as_str),
+            Some("a")
+        );
+        assert_eq!(
+            flat.get("Mods.Example.Items.1").map(String::as_str),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn flatten_includes_nested_arrays_and_array_objects() {
+        let file = loc(
+            "Localization/en-US_Mods.Example.hjson",
+            "{ A: [[\"x\"]], Items: [{ Name: \"a\" }, { Name: \"b\" }] }",
+        );
+        let flat = file.flatten().unwrap();
+        assert_eq!(
+            flat.get("Mods.Example.A.0.0").map(String::as_str),
+            Some("x")
+        );
+        assert_eq!(
+            flat.get("Mods.Example.Items.0.Name").map(String::as_str),
+            Some("a")
+        );
+        assert_eq!(
+            flat.get("Mods.Example.Items.1.Name").map(String::as_str),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn flatten_ignores_non_string_scalars() {
+        let flat = loc(
+            "Localization/en-US_Mods.Example.hjson",
+            "{\n  n: 1\n  f: 1.5\n  t: true\n  z: null\n  s: \"ok\"\n}",
+        )
+        .flatten()
+        .unwrap();
+        assert_eq!(flat.len(), 1);
+        assert_eq!(flat.get("Mods.Example.s").map(String::as_str), Some("ok"));
+    }
+
+    #[test]
+    fn located_entries_match_flatten_keys_and_values() {
+        let file = loc(
+            "Localization/en-US_Mods.Example.hjson",
+            "{\n  Items: [\"a\", { Name: \"b\" }]\n  Chat: { 0: \"Oink\" }\n  Description: '''\n    line one\n    line two\n    '''\n  Empty: \"\"\n}",
+        );
+        let flat = file.flatten().unwrap();
+        let located = file.flatten_with_locations().unwrap();
+        let located_flat: HashMap<String, String> = located
+            .iter()
+            .map(|entry| (entry.key.clone(), entry.value.clone()))
+            .collect();
+        assert_eq!(flat, located_flat);
+
+        let mut keys: Vec<&str> = located.iter().map(|entry| entry.key.as_str()).collect();
+        let unique_count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), unique_count);
+    }
+
+    #[test]
+    fn block_string_range_covers_all_lines_for_lf_and_crlf() {
+        for newline in ["\n", "\r\n"] {
+            let source = format!(
+                "{{{newline}  Description:{newline}    '''{newline}    line one{newline}    line two{newline}    '''{newline}  Other: \"x\"{newline}}}{newline}"
+            );
+            let located = loc("Localization/en-US_Mods.Example.hjson", &source)
+                .flatten_with_locations()
+                .unwrap();
+            assert_eq!(
+                located[0],
+                LocatedEntry {
+                    key: "Mods.Example.Description".to_string(),
+                    value: "line one\nline two".to_string(),
+                    key_line: 2,
+                    value_range: LineRange { start: 3, end: 6 },
+                }
+            );
+            assert_eq!(located[1].key_line, 7);
+        }
+    }
+
+    #[test]
+    fn value_range_end_handles_multibyte_last_character() {
+        let located = loc("Localization/en-US.hjson", "{\n  a: こんにちは\n}")
+            .flatten_with_locations()
+            .unwrap();
+        assert_eq!(
+            located,
+            vec![LocatedEntry {
+                key: "a".to_string(),
+                value: "こんにちは".to_string(),
+                key_line: 2,
+                value_range: LineRange { start: 2, end: 2 },
+            }]
+        );
+    }
+
+    #[test]
+    fn duplicate_key_keeps_last_value_at_last_position() {
+        let located = loc(
+            "Localization/en-US_Mods.Example.hjson",
+            "{ a: \"1\",\n  b: \"2\",\n  a: \"3\" }",
+        )
+        .flatten_with_locations()
+        .unwrap();
+        assert_eq!(
+            located
+                .iter()
+                .map(|entry| (entry.key.as_str(), entry.value.as_str(), entry.key_line))
+                .collect::<Vec<_>>(),
+            vec![("Mods.Example.b", "2", 2), ("Mods.Example.a", "3", 3)]
+        );
+    }
+
+    #[test]
+    fn array_element_key_line_is_value_line() {
+        let located = loc(
+            "Localization/en-US_Mods.Example.hjson",
+            "{\n  Items: [\n    \"a\",\n    \"b\"\n  ]\n}",
+        )
+        .flatten_with_locations()
+        .unwrap();
+        assert_eq!(located[0].key_line, 3);
+        assert_eq!(located[1].key_line, 4);
+    }
+
+    #[test]
+    fn empty_prefix_keys_have_no_leading_dot() {
+        let located = loc("Localization/en-US.hjson", "{ X: \"y\" }")
+            .flatten_with_locations()
+            .unwrap();
+        assert_eq!(located[0].key, "X");
+    }
+
+    #[test]
+    fn parse_with_accepts_culture_outside_known_cultures() {
+        let file = LocalizationFile::parse_with(
+            "Localization/ja-JP_Mods.Example.hjson",
+            "{ X: \"y\" }",
+            &["ja-JP"],
+        )
+        .expect("parse");
+        assert_eq!(file.culture_prefix().culture, "ja-JP");
+        assert_eq!(file.culture_prefix().prefix, "Mods.Example");
     }
 
     #[test]
