@@ -45,6 +45,7 @@ tml-workshop localize ExternalLocalizer --culture ja-JP --format json
 cargo fmt --check
 cargo clippy --all-targets
 cargo test --lib --bins   # ネットワーク不要
+cargo test --doc          # ドキュメントのコンパイル
 cargo test                # Steam CDN 接続
 ```
 

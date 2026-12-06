@@ -8,7 +8,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
     author,
     version,
     about = "Download and inspect tModLoader Steam Workshop items",
-    long_about = "Download and inspect tModLoader Steam Workshop items.\n\n<ITEM> is a numeric Workshop item ID or a slug (item name). Non-numeric values are searched by slug; zero or multiple matches are errors.\n\nA connection to Steam is required. On failure the command prints 'error: ...' to stderr and exits with code 1.",
+    long_about = "Download and inspect tModLoader Steam Workshop items.\n\n<ITEM> is a numeric Workshop item ID or a slug (item name). Non-numeric values are searched by slug; zero or multiple matches are errors.\n\nA connection to Steam is required. On runtime failure the command prints 'error: ...' to stderr and exits with code 1; invalid arguments exit with code 2.",
     after_long_help = "Examples:\n  tml-workshop info ExternalLocalizer\n  tml-workshop versions ExternalLocalizer --limit 5\n  tml-workshop download ExternalLocalizer --extract\n  tml-workshop localize ExternalLocalizer --culture ja-JP --format json"
 )]
 pub struct Cli {
@@ -50,7 +50,7 @@ pub enum Command {
     Download(DownloadArgs),
     /// Dump the localization files of a workshop item's mod
     #[command(
-        long_about = "Dump the localization files of a workshop item's mod.\n\nOnly .hjson files whose name contains the culture string exactly are selected. The default is en-US; any culture string is accepted. Formats: hjson, json, csv, table. For hjson, multiple files are merged under their path prefixes and a single file is printed as-is. If no file matches, the command fails.",
+        long_about = "Dump the localization files of a workshop item's mod.\n\nOnly .hjson files whose path has a segment equal to the culture string are selected. The default is en-US; any culture string is accepted. Formats: hjson, json, csv, table. For hjson, multiple files are merged under their path prefixes and a single file is printed as-is. If no file matches, the command fails.",
         after_long_help = "Examples:\n  tml-workshop localize ExternalLocalizer\n  tml-workshop localize ExternalLocalizer --culture ja-JP\n  tml-workshop localize ExternalLocalizer --format json\n  tml-workshop localize ExternalLocalizer --format csv"
     )]
     Localize(LocalizeArgs),
@@ -163,7 +163,7 @@ pub struct DownloadArgs {
     #[arg(
         long,
         help = "Extract the .tmod contents into the output directory",
-        long_help = "Extract the .tmod contents into a directory named after the mod next to the output file. Entry names that are absolute or contain '..' are rejected."
+        long_help = "Extract the .tmod contents into a directory named after the mod next to the output file. Entry names that are absolute on the current platform or contain '..' are rejected."
     )]
     pub extract: bool,
 }
@@ -219,7 +219,7 @@ pub struct LocalizeArgs {
         long,
         default_value = "en-US",
         help = "Only include entries for this culture (e.g. ja-JP)",
-        long_help = "Only include .hjson files whose name contains this culture exactly (e.g. ja-JP). Default: en-US. Any culture string is accepted."
+        long_help = "Only include .hjson files with a path segment equal to this culture (e.g. ja-JP_Mods.X.hjson). Default: en-US. Any culture string is accepted."
     )]
     pub culture: String,
 }
@@ -251,6 +251,7 @@ mod tests {
         let help = Cli::command().render_long_help().to_string();
         assert!(help.contains("slug"));
         assert!(help.contains("code 1"));
+        assert!(help.contains("code 2"));
     }
 
     #[test]
