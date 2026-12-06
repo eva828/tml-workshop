@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -12,7 +13,8 @@ use steam_vent_cdn::{
 use tokio::io::AsyncWrite;
 
 use crate::error::Error;
-use crate::tmod::{TmodReader, Version};
+use crate::localization::{CulturePrefix, LocalizationFile};
+use crate::tmod::{FileEntry, TmodReader, Version};
 use crate::{ItemId, ManifestId, VersionCache};
 
 const APP_ID: u32 = 1281930;
@@ -135,6 +137,42 @@ impl WorkshopClient {
         Ok(ItemId::new(raw))
     }
 
+    /// マニフェストから .tmod を開き、指定カルチャの .hjson をファイル名順に読み込む。
+    /// カルチャは引数の文字列と完全一致で判定するため、KNOWN_CULTURES に無い値も使える。
+    pub async fn load_localization(
+        &self,
+        manifest_id: ManifestId,
+        culture: &str,
+    ) -> Result<Vec<LocalizationFile>, Error> {
+        let manifest = self.fetch_manifest_by_id(manifest_id).await?;
+        let entry = self
+            .pick_latest_tmod(&manifest)
+            .await?
+            .ok_or(Error::NoTmodEntry(manifest_id))?;
+
+        let mut tmod = self.reader_for(&entry)?;
+        let header = tmod.parse_header().await?;
+
+        let entries = localization_entries(&header.entries, culture);
+        if entries.is_empty() {
+            return Err(Error::LocalizationNotFound(culture.to_string()));
+        }
+
+        let mut files = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let raw = tmod.extract_file_as_text(entry).await?;
+            let loc =
+                LocalizationFile::parse_with(&entry.name, &raw, &[culture]).map_err(|source| {
+                    Error::LocalizationParse {
+                        path: entry.name.clone(),
+                        source: Box::new(source),
+                    }
+                })?;
+            files.push(loc);
+        }
+        Ok(files)
+    }
+
     async fn resolve_mod_version(&self, manifest_id: ManifestId) -> Result<Option<Version>, Error> {
         if let Some(cached) = self.cache.get(manifest_id) {
             return Ok(Some(Version::parse(&cached)?));
@@ -199,5 +237,89 @@ impl WorkshopClient {
         }
 
         Ok(versions)
+    }
+}
+
+fn is_hjson_entry(name: &str) -> bool {
+    Path::new(name).extension().and_then(|ext| ext.to_str()) == Some("hjson")
+}
+
+fn localization_entries<'a>(entries: &'a [FileEntry], culture: &str) -> Vec<&'a FileEntry> {
+    let mut selected: Vec<&FileEntry> = entries
+        .iter()
+        .filter(|entry| is_hjson_entry(&entry.name))
+        .filter(|entry| {
+            CulturePrefix::parse_with(&entry.name, &[culture])
+                .is_some_and(|prefix| prefix.culture == culture)
+        })
+        .collect();
+    selected.sort_by(|a, b| a.name.cmp(&b.name));
+    selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str) -> FileEntry {
+        FileEntry {
+            name: name.to_string(),
+            uncompressed_size: 0,
+            compressed_size: 0,
+            offset: 0,
+        }
+    }
+
+    fn names(entries: &[FileEntry], culture: &str) -> Vec<String> {
+        localization_entries(entries, culture)
+            .into_iter()
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn selects_only_hjson_for_the_requested_culture() {
+        let entries = vec![
+            entry("Localization/en-US_Mods.Example.json"),
+            entry("Localization/ja-JP_Mods.Example.hjson"),
+            entry("Localization/en-US_Mods.Example.hjson"),
+            entry("Mods.Example/Config.hjson"),
+        ];
+        assert_eq!(
+            names(&entries, "en-US"),
+            vec!["Localization/en-US_Mods.Example.hjson"]
+        );
+        assert_eq!(
+            names(&entries, "ja-JP"),
+            vec!["Localization/ja-JP_Mods.Example.hjson"]
+        );
+    }
+
+    #[test]
+    fn accepts_every_culture_layout_and_sorts_by_name() {
+        let entries = vec![
+            entry("Localization/en-US/Mods.Example.hjson"),
+            entry("en-US_Mods.Example.hjson"),
+            entry("Localization/en-US_Mods.Example.hjson"),
+            entry("en-US.hjson"),
+        ];
+        assert_eq!(
+            names(&entries, "en-US"),
+            vec![
+                "Localization/en-US/Mods.Example.hjson",
+                "Localization/en-US_Mods.Example.hjson",
+                "en-US.hjson",
+                "en-US_Mods.Example.hjson",
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_hjson_without_a_culture() {
+        let entries = vec![
+            entry("some/random/data.hjson"),
+            entry("Localization/en-US.hjson"),
+        ];
+        assert_eq!(names(&entries, "en-US"), vec!["Localization/en-US.hjson"]);
     }
 }
