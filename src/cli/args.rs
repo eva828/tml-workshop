@@ -60,7 +60,7 @@ pub enum Command {
     Download(DownloadArgs),
     /// Dump the localization files of a workshop item's mod
     #[command(
-        long_about = "Dump the localization files of a workshop item's mod.\n\nOnly .hjson files whose path has a segment equal to the culture string are selected. The default is en-US; any culture string is accepted. Formats: hjson, json, csv, table. For hjson, multiple files are merged under their path prefixes and a single file is printed as-is. If no file matches, the command fails.",
+        long_about = "Dump the localization files of a workshop item's mod.\n\nOnly .hjson files whose path has a segment equal to the culture string are selected; matching ignores ASCII case. The default is en-US; any culture string is accepted, and a miss lists the cultures present in the .tmod. Formats: hjson, json, csv, table. For hjson, multiple files are merged under their path prefixes and a single file is printed as-is. If no file matches, the command fails.",
         after_long_help = "Examples:\n  tml-workshop localize ExternalLocalizer\n  tml-workshop localize ExternalLocalizer --culture ja-JP\n  tml-workshop localize ExternalLocalizer --format json\n  tml-workshop localize ExternalLocalizer --format csv"
     )]
     Localize(LocalizeArgs),
@@ -229,7 +229,7 @@ pub struct LocalizeArgs {
         long,
         default_value = "en-US",
         help = "Only include entries for this culture (e.g. ja-JP)",
-        long_help = "Only include .hjson files with a path segment equal to this culture (e.g. ja-JP_Mods.X.hjson). Default: en-US. Any culture string is accepted."
+        long_help = "Only include .hjson files with a path segment equal to this culture (e.g. ja-JP_Mods.X.hjson). Matching ignores ASCII case, so ja-jp also selects ja-JP. Default: en-US. Any culture string is accepted; if nothing matches, the error lists the cultures present in the .tmod."
     )]
     pub culture: String,
 }

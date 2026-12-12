@@ -1,5 +1,9 @@
+use console::Term;
 use hjson_edit::{Format, HjsonDocument, HjsonDocumentMerge, HjsonObjectPath};
-use tabled::{builder::Builder, settings::Style};
+use tabled::{
+    builder::Builder,
+    settings::{Style, Width, peaker::PriorityMax},
+};
 use tml_workshop::{CdnCache, LocalizationFile};
 
 use super::CliError;
@@ -118,24 +122,46 @@ fn output_csv(files: &[LocalizationFile]) -> Result<(), CliError> {
 }
 
 fn output_table(files: &[LocalizationFile]) -> Result<(), CliError> {
-    let mut builder = Builder::new();
-    builder.push_record(["path", "culture", "key", "value"]);
-
+    let mut rows: Vec<[String; 4]> = Vec::new();
     for file in files {
         for (key, value) in flatten_sorted(file)? {
-            builder.push_record([
-                file.path(),
-                file.culture_prefix().culture.as_str(),
-                key.as_str(),
-                value.as_str(),
+            rows.push([
+                file.path().to_string(),
+                file.culture_prefix().culture.clone(),
+                key,
+                value,
             ]);
         }
     }
 
+    println!("{}", render_table(&rows, terminal_width()));
+    Ok(())
+}
+
+fn terminal_width() -> Option<usize> {
+    Term::stdout()
+        .size_checked()
+        .map(|(_, columns)| columns as usize)
+}
+
+fn render_table(rows: &[[String; 4]], width: Option<usize>) -> String {
+    let mut builder = Builder::new();
+    builder.push_record(["path", "culture", "key", "value"]);
+
+    for row in rows {
+        builder.push_record(row);
+    }
+
     let mut table = builder.build();
     table.with(Style::modern());
-    println!("{table}");
-    Ok(())
+    if let Some(width) = width {
+        table.with(
+            Width::wrap(width)
+                .keep_words(true)
+                .priority(PriorityMax::left()),
+        );
+    }
+    table.to_string()
 }
 
 fn flatten_sorted(loc: &LocalizationFile) -> Result<Vec<(String, String)>, CliError> {
@@ -167,6 +193,44 @@ mod tests {
     fn value(doc: &HjsonDocument, dotted: &str) -> HjsonValue {
         doc.get(HjsonObjectPath::parse(dotted).unwrap())
             .expect("value")
+    }
+
+    #[test]
+    fn table_keeps_natural_width_without_a_terminal() {
+        let rows = vec![[
+            "Localization/ja-JP_Mods.Example.hjson".to_string(),
+            "ja-JP".to_string(),
+            "Mods.Example.Items.Sword.DisplayName".to_string(),
+            "x".repeat(200),
+        ]];
+        let table = render_table(&rows, None);
+        let longest = table
+            .lines()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0);
+        assert!(longest > 200, "should not wrap without a width: {longest}");
+    }
+
+    #[test]
+    fn table_wraps_long_values_to_the_terminal_width() {
+        let rows = vec![[
+            "Localization/ja-JP_Mods.Example.hjson".to_string(),
+            "ja-JP".to_string(),
+            "Mods.Example.Items.Sword.DisplayName".to_string(),
+            "とても長い説明文がここに入ります。".repeat(8),
+        ]];
+        let table = render_table(&rows, Some(60));
+
+        for line in table.lines() {
+            assert!(
+                line.chars().count() <= 60,
+                "line exceeds width: {line:?} ({})",
+                line.chars().count()
+            );
+        }
+        assert!(table.contains("Mods.Example."));
+        assert!(table.contains("ja-JP"));
     }
 
     #[test]
