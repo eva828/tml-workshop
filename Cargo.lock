@@ -2442,11 +2442,12 @@ dependencies = [
 [[package]]
 name = "steam-vent-cdn"
 version = "0.1.0"
-source = "git+https://github.com/eva828/SteamVentCdn?branch=master#353e6997ef66d319166abb92737abee5a14e8184"
+source = "git+https://github.com/eva828/SteamVentCdn?branch=master#d73ab22be282b28df5d4c109ba87aa6246dffbe5"
 dependencies = [
  "adler2",
  "aes",
  "base64 0.22.1",
+ "bytes",
  "cbc",
  "clap",
  "futures",
@@ -2454,19 +2455,24 @@ dependencies = [
  "indicatif",
  "lzma-rs",
  "parking_lot",
+ "percent-encoding",
  "rayon",
  "reqwest",
  "rpassword",
+ "rustls",
  "steam-vent",
  "steam-vent-proto",
  "thiserror 1.0.69",
  "time",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
  "tracing-appender",
  "tracing-indicatif",
  "tracing-subscriber",
  "url",
+ "webpki-roots 1.0.12",
  "zip",
  "zstd",
 ]
@@ -2742,6 +2748,7 @@ name = "tml-workshop"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "console",
  "csv",
  "directories",
  "flate2",
@@ -2754,6 +2761,7 @@ dependencies = [
  "steam-vent-cdn",
  "tabled",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "tracing-subscriber",
