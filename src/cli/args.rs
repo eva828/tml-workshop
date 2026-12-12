@@ -1,6 +1,6 @@
 use std::fmt;
 
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -8,7 +8,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
     author,
     version,
     about = "Download and inspect tModLoader Steam Workshop items",
-    long_about = "Download and inspect tModLoader Steam Workshop items.\n\n<ITEM> is a numeric Workshop item ID or a slug (item name). Non-numeric values are searched by slug; zero or multiple matches are errors.\n\nA connection to Steam is required. On runtime failure the command prints 'error: ...' to stderr and exits with code 1; invalid arguments exit with code 2.",
+    long_about = "Download and inspect tModLoader Steam Workshop items.\n\n<ITEM> is a numeric Workshop item ID or a slug (item name). Non-numeric values are searched by slug; zero or multiple matches are errors.\n\nA connection to Steam is required. On runtime failure the command prints 'error: ...' to stderr and exits with code 1; invalid arguments exit with code 2; an interrupt (Ctrl-C) stops the command and exits with code 130. Progress is only drawn when stderr is a terminal.",
     after_long_help = "Examples:\n  tml-workshop info ExternalLocalizer\n  tml-workshop versions ExternalLocalizer --limit 5\n  tml-workshop download ExternalLocalizer --extract\n  tml-workshop localize ExternalLocalizer --culture ja-JP --format json"
 )]
 pub struct Cli {
@@ -16,10 +16,19 @@ pub struct Cli {
         short,
         long,
         global = true,
-        help = "Enable verbose logging to stderr",
-        long_help = "Enable debug logging to stderr. RUST_LOG takes precedence when it is set."
+        action = ArgAction::Count,
+        help = "Increase logging verbosity (-v: info, -vv: debug)",
+        long_help = "Increase logging verbosity. -v enables info logs for this tool and the CDN crate; -vv enables debug logs with noisy dependencies filtered out. RUST_LOG takes precedence when it is set."
     )]
-    pub verbose: bool,
+    pub verbose: u8,
+
+    #[arg(
+        long,
+        global = true,
+        help = "Disable progress output",
+        long_help = "Disable progress output. Progress is only drawn when stderr is a terminal."
+    )]
+    pub no_progress: bool,
 
     #[arg(
         long,
@@ -240,6 +249,18 @@ pub enum OutputFormat {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn verbose_flag_counts_occurrences() {
+        let quiet = Cli::try_parse_from(["tml-workshop", "info", "1"]).expect("parse");
+        assert_eq!(quiet.verbose, 0);
+
+        let info = Cli::try_parse_from(["tml-workshop", "-v", "info", "1"]).expect("parse");
+        assert_eq!(info.verbose, 1);
+
+        let debug = Cli::try_parse_from(["tml-workshop", "-vv", "info", "1"]).expect("parse");
+        assert_eq!(debug.verbose, 2);
+    }
 
     #[test]
     fn cli_definition_is_valid() {

@@ -1,16 +1,26 @@
 use hjson_edit::{Format, HjsonDocument, HjsonDocumentMerge, HjsonObjectPath};
 use tabled::{builder::Builder, settings::Style};
-use tml_workshop::{CdnCache, LocalizationFile, WorkshopClient};
+use tml_workshop::{CdnCache, LocalizationFile};
 
 use super::CliError;
 use super::args::{LocalizeArgs, OutputFormat};
+use super::progress::Progress;
 
-pub async fn run(args: LocalizeArgs, cache: Option<CdnCache>) -> Result<(), CliError> {
-    let client = WorkshopClient::connect(cache).await?;
+pub async fn run(
+    args: LocalizeArgs,
+    cache: Option<CdnCache>,
+    progress: &Progress,
+) -> Result<(), CliError> {
+    let client = super::connect(progress, cache).await?;
     let item_id = super::resolve_item(&client, &args.item).await?;
-    let manifest_id =
-        super::select_manifest_id(&client, item_id, args.version.as_deref(), args.manifest_id)
-            .await?;
+    let manifest_id = super::select_manifest_id(
+        &client,
+        progress,
+        item_id,
+        args.version.as_deref(),
+        args.manifest_id,
+    )
+    .await?;
 
     // load_localization は該当ファイルが無い場合にエラーを返すため、戻り値は必ず非空。
     let files = client.load_localization(manifest_id, &args.culture).await?;

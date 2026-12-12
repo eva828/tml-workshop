@@ -2,18 +2,21 @@ pub mod args;
 pub mod download;
 pub mod info;
 pub mod localize;
+pub mod progress;
 pub mod versions;
 
 pub use args::ItemSpec;
 
 use std::fmt;
 
-use tml_workshop::{Error, ItemId, ManifestId, Version, WorkshopClient};
+use progress::Progress;
+use tml_workshop::{CdnCache, Error, ItemId, ManifestId, Version, WorkshopClient};
 
 #[derive(Debug)]
 pub enum CliError {
     Library(Error),
     Message(String),
+    Interrupted,
 }
 
 impl CliError {
@@ -27,6 +30,7 @@ impl fmt::Display for CliError {
         match self {
             CliError::Library(e) => write!(f, "{e}"),
             CliError::Message(m) => write!(f, "{m}"),
+            CliError::Interrupted => write!(f, "interrupted"),
         }
     }
 }
@@ -35,7 +39,7 @@ impl std::error::Error for CliError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             CliError::Library(e) => Some(e),
-            CliError::Message(_) => None,
+            CliError::Message(_) | CliError::Interrupted => None,
         }
     }
 }
@@ -64,14 +68,31 @@ impl From<csv::Error> for CliError {
     }
 }
 
-pub fn init_tracing(verbose: bool) {
-    let filter = if verbose { "debug" } else { "warn" };
+pub fn init_tracing(verbose: u8) {
+    let filter = match verbose {
+        0 => "warn",
+        1 => "tml_workshop=info,steam_vent_cdn=info",
+        _ => {
+            "debug,reqwest=warn,hyper=warn,hyper_util=warn,rustls=warn,rustls_platform_verifier=warn,tokio_tungstenite=warn"
+        }
+    };
     let env = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(filter));
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(env)
         .init();
+}
+
+/// Steam へ接続し、待ち時間の長い処理の間は spinner を出す。
+pub async fn connect(
+    progress: &Progress,
+    cache: Option<CdnCache>,
+) -> Result<WorkshopClient, CliError> {
+    let spinner = progress.spinner("Connecting to Steam");
+    let client = WorkshopClient::connect(cache).await?;
+    spinner.finish();
+    Ok(client)
 }
 
 pub async fn resolve_item(client: &WorkshopClient, spec: &ItemSpec) -> Result<ItemId, CliError> {
@@ -83,6 +104,7 @@ pub async fn resolve_item(client: &WorkshopClient, spec: &ItemSpec) -> Result<It
 
 pub async fn select_manifest_id(
     client: &WorkshopClient,
+    progress: &Progress,
     item_id: ItemId,
     version: Option<&str>,
     manifest_id: Option<u64>,
@@ -90,7 +112,17 @@ pub async fn select_manifest_id(
     match (version, manifest_id) {
         (Some(version), None) => {
             let version = Version::parse(version).map_err(Error::from)?;
-            Ok(client.find_version(item_id, version).await?)
+            let spinner = progress.spinner("Scanning versions");
+            let resolved = client
+                .find_version_observed(item_id, version, &|event| {
+                    spinner.set_message(format!(
+                        "Scanning versions {}/{}",
+                        event.probed, event.total
+                    ));
+                })
+                .await?;
+            spinner.finish();
+            Ok(resolved)
         }
         (None, Some(manifest_id)) => Ok(ManifestId::new(manifest_id)),
         (None, None) => Ok(client.fetch_latest_manifest_id(item_id).await?),

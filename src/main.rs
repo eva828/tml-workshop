@@ -13,12 +13,25 @@ fn main() {
     cli::init_tracing(args.verbose);
 
     let cache = resolve_cache(args.no_cache);
+    let progress = cli::progress::Progress::new(args.no_progress);
 
     let runtime = tokio::runtime::Runtime::new().expect("failed to initialize tokio runtime");
-    let result = runtime.block_on(run(args.command, cache));
-    if let Err(error) = result {
-        eprint!("{}", format_report(&error));
-        std::process::exit(1);
+    let result = runtime.block_on(async {
+        tokio::select! {
+            result = run(args.command, cache, &progress) => result,
+            _ = tokio::signal::ctrl_c() => Err(cli::CliError::Interrupted),
+        }
+    });
+    match result {
+        Ok(()) => {}
+        Err(cli::CliError::Interrupted) => {
+            eprintln!("interrupted");
+            std::process::exit(130);
+        }
+        Err(error) => {
+            eprint!("{}", format_report(&error));
+            std::process::exit(1);
+        }
     }
 }
 
@@ -44,6 +57,12 @@ fn hint(error: &cli::CliError) -> Option<&'static str> {
         Error::Cdn(SteamVentError::Workshop(WorkshopError::AmbiguousSlug(..))) => {
             Some("pass the numeric item ID to choose one item")
         }
+        Error::VersionNotFound { .. } => {
+            Some("run 'tml-workshop versions <ITEM>' to list the available versions")
+        }
+        Error::UnexpectedContentLayout { .. } => Some(
+            "the manifest has multiple .tmod files for one branch, so the build cannot be chosen",
+        ),
         _ => None,
     }
 }
@@ -60,12 +79,16 @@ fn resolve_cache(no_cache: bool) -> Option<CdnCache> {
     Some(CdnCache::new(dir))
 }
 
-async fn run(command: Command, cache: Option<CdnCache>) -> Result<(), cli::CliError> {
+async fn run(
+    command: Command,
+    cache: Option<CdnCache>,
+    progress: &cli::progress::Progress,
+) -> Result<(), cli::CliError> {
     match command {
-        Command::Info(args) => cli::info::run(args, cache).await,
-        Command::Versions(args) => cli::versions::run(args, cache).await,
-        Command::Download(args) => cli::download::run(args, cache).await,
-        Command::Localize(args) => cli::localize::run(args, cache).await,
+        Command::Info(args) => cli::info::run(args, cache, progress).await,
+        Command::Versions(args) => cli::versions::run(args, cache, progress).await,
+        Command::Download(args) => cli::download::run(args, cache, progress).await,
+        Command::Localize(args) => cli::localize::run(args, cache, progress).await,
     }
 }
 
@@ -107,5 +130,20 @@ mod tests {
 
         let report = format_report(&error);
         assert_eq!(report, "error: no .tmod entry found in manifest 42\n");
+    }
+
+    #[test]
+    fn version_hint_points_at_versions_subcommand() {
+        let error = library_error(Error::VersionNotFound {
+            item_id: tml_workshop::ItemId::new(2986383249),
+            version: "9.9.9".to_string(),
+            probes: 4,
+            below: None,
+            above: None,
+        });
+
+        let report = format_report(&error);
+        assert!(report.contains("tml-workshop versions <ITEM>"));
+        assert!(report.contains("probed 4 generation(s)"));
     }
 }
