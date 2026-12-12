@@ -8,8 +8,8 @@ pub async fn run(args: VersionsArgs, cache: Option<CdnCache>) -> Result<(), CliE
     let item_id = super::resolve_item(&client, &args.item).await?;
     let versions = client.list_versions(item_id, args.limit).await?;
 
-    for version in versions {
-        println!("{version}");
+    for entry in versions {
+        println!("{}", entry.version);
     }
 
     Ok(())

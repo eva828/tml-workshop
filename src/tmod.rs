@@ -221,6 +221,11 @@ impl Version {
         }
     }
 
+    /// 4 要素に正規化した数値（2・3 要素のバージョンは 0 埋め）。
+    pub fn components(&self) -> [u32; 4] {
+        self.parts()
+    }
+
     fn parts(&self) -> [u32; 4] {
         match *self {
             Version::Two(a, b) => [a, b, 0, 0],

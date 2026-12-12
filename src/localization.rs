@@ -30,6 +30,7 @@ impl CulturePrefix {
     /// 指定したカルチャー一覧でパスからカルチャーを判定する。
     ///
     /// 見つからなければ `None`。パス中の `_` と `/` の両方の区切りを扱う。
+    /// カルチャーの比較は ASCII の大小文字を無視し、返す値はパス側の表記になる。
     pub fn parse_with(path: &str, cultures: &[&str]) -> Option<Self> {
         use std::path::Path;
 
@@ -42,7 +43,10 @@ impl CulturePrefix {
         for path_part in path.split('/') {
             let segments: Vec<&str> = path_part.split('_').collect();
             for (i, segment) in segments.iter().enumerate() {
-                if cultures.contains(segment) {
+                if cultures
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(segment))
+                {
                     culture = Some(segment.to_string());
                     continue;
                 }

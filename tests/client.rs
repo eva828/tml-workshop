@@ -1,6 +1,5 @@
 use sha1::{Digest, Sha1};
 use std::time::Duration;
-use steam_vent_cdn::error::{SteamVentError, WorkshopError};
 use tml_workshop::{
     Error, ItemId, LocalizationFile, ManifestId, TmodReader, Version, VersionCache, WorkshopClient,
 };
@@ -271,8 +270,8 @@ async fn extract_localize_file_and_verify_content_hash() {
     );
 }
 
-/// list_versions が tmod ヘッダから解決したバージョンのリストを、新しい順（意味的降順）で返すことを検証
-/// 履歴は増えるため、完全一致ではなく順序と非空のみ検証する
+/// list_versions が tmod ヘッダから解決したバージョンのリストを、履歴の新しい順で返すことを検証
+/// 履歴は巻き戻しを含みうるため、バージョンの意味的降順ではなく manifest の一意性と時刻順を検証する
 #[tokio::test]
 async fn list_versions_returns_resolved_versions() {
     let item_id = ItemId::new(ITEM_ID);
@@ -290,9 +289,20 @@ async fn list_versions_returns_resolved_versions() {
 
     // 3. リストが非空であることを検証
     assert!(!versions.is_empty());
-    // 4. 新しい順（意味的降順）に並んでいることを検証
+    // 4. manifest が重複せず、更新時刻が新しい順であることを検証
+    let mut seen = std::collections::HashSet::new();
+    for entry in &versions {
+        assert!(
+            seen.insert(entry.manifest_id),
+            "duplicate manifest: {entry:?}"
+        );
+    }
     for pair in versions.windows(2) {
-        assert!(pair[0] > pair[1], "not descending: {:?}", versions);
+        assert!(
+            pair[0].updated >= pair[1].updated,
+            "not newest-first by timestamp: {:?}",
+            versions
+        );
     }
 }
 
@@ -326,10 +336,7 @@ async fn find_version_matches_and_reports_missing() {
     .expect("find_version (missing) timed out")
     .expect_err("find_version should fail for nonexistent version");
     assert!(
-        matches!(
-            err,
-            Error::Cdn(SteamVentError::Workshop(WorkshopError::VersionNotFound(_)))
-        ),
+        matches!(err, Error::VersionNotFound { ref version, .. } if version == "0.0.0"),
         "unexpected error: {err:?}"
     );
 }

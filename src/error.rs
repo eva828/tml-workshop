@@ -17,9 +17,38 @@ pub enum Error {
     /// マニフェストに対象の `.tmod` が含まれていない。
     #[error("no .tmod entry found in manifest {0}")]
     NoTmodEntry(crate::ManifestId),
+    /// 指定したバージョンが change history のどの世代にも無かった。
+    #[error(
+        "version {version} not found for item {item_id} (probed {probes} generation(s); nearest below {}, nearest above {})",
+        .below.as_ref().map(ToString::to_string).unwrap_or_else(|| "none".to_string()),
+        .above.as_ref().map(ToString::to_string).unwrap_or_else(|| "none".to_string())
+    )]
+    VersionNotFound {
+        /// 対象の Workshop アイテム。
+        item_id: crate::ItemId,
+        /// 探したバージョン文字列。
+        version: String,
+        /// ヘッダを読んだ世代数。
+        probes: u64,
+        /// 目標より小さい中で最大だったバージョン。
+        below: Option<crate::Version>,
+        /// 目標より大きい中で最小だったバージョン。
+        above: Option<crate::Version>,
+    },
     /// 指定カルチャに一致する `.hjson` が `.tmod` 内に無い。
-    #[error("no localization file found for culture {0}")]
-    LocalizationNotFound(String),
+    #[error("no localization file found for culture {culture}{}", available_list(.available))]
+    LocalizationNotFound {
+        /// 要求したカルチャー。
+        culture: String,
+        /// `.tmod` に含まれていたカルチャー（昇順、重複なし）。
+        available: Vec<String>,
+    },
+    /// `.tmod` の配置が曖昧（同じブランチのキーを持つ `.tmod` が複数ある）。
+    #[error("unexpected or duplicate .tmod layout in manifest: {files:?}")]
+    UnexpectedContentLayout {
+        /// 問題のあったファイル名。
+        files: Vec<String>,
+    },
     /// ローカライズファイルの HJSON パースに失敗した。
     #[error("failed to parse localization '{path}'")]
     LocalizationParse {
@@ -67,6 +96,14 @@ impl Error {
             ),
             _ => false,
         }
+    }
+}
+
+fn available_list(available: &[String]) -> String {
+    if available.is_empty() {
+        " (no localization files in this .tmod)".to_string()
+    } else {
+        format!(" (available: {})", available.join(", "))
     }
 }
 
@@ -124,11 +161,26 @@ mod tests {
     }
 
     #[test]
-    fn missing_localization_message_matches_cli() {
-        let error = Error::LocalizationNotFound("ja-JP".to_string());
+    fn missing_localization_message_lists_available_cultures() {
+        let error = Error::LocalizationNotFound {
+            culture: "xx-YY".to_string(),
+            available: vec!["en-US".to_string(), "ja-JP".to_string()],
+        };
         assert_eq!(
             error.to_string(),
-            "no localization file found for culture ja-JP"
+            "no localization file found for culture xx-YY (available: en-US, ja-JP)"
+        );
+    }
+
+    #[test]
+    fn missing_localization_message_without_available_cultures() {
+        let error = Error::LocalizationNotFound {
+            culture: "xx-YY".to_string(),
+            available: Vec::new(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "no localization file found for culture xx-YY (no localization files in this .tmod)"
         );
     }
 
@@ -174,6 +226,21 @@ mod tests {
         assert_eq!(
             error.describe(),
             "error: CDN / Steam API error\n  caused by: Workshop error\n  caused by: No workshop item found with slug 'no-such-mod'\n"
+        );
+    }
+
+    #[test]
+    fn version_not_found_reports_probe_count_and_neighbours() {
+        let error = Error::VersionNotFound {
+            item_id: crate::ItemId::new(2986383249),
+            version: "9.9.9".to_string(),
+            probes: 6,
+            below: Some(crate::Version::parse("0.1.14.11").expect("version")),
+            above: None,
+        };
+        assert_eq!(
+            error.to_string(),
+            "version 9.9.9 not found for item 2986383249 (probed 6 generation(s); nearest below 0.1.14.11, nearest above none)"
         );
     }
 }

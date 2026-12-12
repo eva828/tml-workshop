@@ -39,16 +39,19 @@ use std::fmt::{Display, Formatter, Result as FmtResult};
 use serde::{Deserialize, Serialize};
 
 pub use cache::VersionCache;
-pub use client::WorkshopClient;
+pub use client::{ScanEvent, VersionEntry, WorkshopClient};
 pub use error::{Error, LocalizationError, TmodError, VersionError};
 pub use key::KeyParts;
 pub use localization::{CulturePrefix, KNOWN_CULTURES, LineRange, LocalizationFile, LocatedEntry};
 pub use steam_vent_cdn::downloader::CdnRandomAccessReader;
 pub use steam_vent_cdn::downloader::{
-    CdnCache, ChunkInfo, ItemDetails, Manifest, ManifestEntry, VersionInfo,
+    CdnCache, ChunkInfo, ItemDetails, Manifest, ManifestEntry, ProgressCallback, VersionInfo,
 };
 pub use steam_vent_cdn::error::SteamVentError;
 pub use tmod::{FileEntry, TmodHeader, TmodReader, Version};
+
+/// tModLoader の Steam AppID。
+pub const TML_APP_ID: u32 = 1281930;
 
 /// Workshop アイテムの ID。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
