@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use tml_workshop::CdnCache;
+use tml_workshop::{CdnCache, ItemDetails, TML_APP_ID};
 
 use super::CliError;
 use super::args::InfoArgs;
@@ -14,6 +14,7 @@ pub async fn run(
     let client = super::connect(progress, cache).await?;
     let item_id = super::resolve_item(&client, &args.item).await?;
     let details = client.fetch_item_details(item_id).await?;
+    validate_item(&details)?;
     let latest = client.fetch_latest_manifest_id(item_id).await?;
 
     println!("Item ID:        {}", details.publishedfileid);
@@ -31,6 +32,17 @@ pub async fn run(
     println!("Latest Manifest:{latest}");
 
     Ok(())
+}
+
+fn validate_item(details: &ItemDetails) -> Result<(), CliError> {
+    match details.consumer_appid {
+        Some(app_id) if app_id == TML_APP_ID => Ok(()),
+        Some(app_id) => Err(CliError::msg(format!(
+            "item {} ({}) is not a tModLoader workshop item (consumer appid {app_id}, expected {TML_APP_ID})",
+            details.publishedfileid, details.title
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn opt<T: Display>(value: &Option<T>) -> String {
@@ -53,5 +65,48 @@ fn truncated(value: &Option<String>) -> String {
         }
         Some(text) => text.clone(),
         None => "-".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn details(consumer_appid: Option<u32>) -> ItemDetails {
+        ItemDetails {
+            publishedfileid: 2986383249,
+            result: Some(1),
+            title: "External Localizer".to_string(),
+            description: None,
+            consumer_appid,
+            creator_appid: Some(0),
+            manifest_id: None,
+            preview_url: None,
+            file_url: None,
+            filename: None,
+            file_type: Some(0),
+            time_created: None,
+            time_updated: None,
+            creator: None,
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn accepts_tmodloader_items() {
+        validate_item(&details(Some(TML_APP_ID))).expect("tModLoader item");
+    }
+
+    #[test]
+    fn rejects_items_from_other_games() {
+        let error = validate_item(&details(Some(270880))).expect_err("other game");
+        let message = error.to_string();
+        assert!(message.contains("not a tModLoader workshop item"));
+        assert!(message.contains("270880"));
+    }
+
+    #[test]
+    fn accepts_items_without_consumer_appid() {
+        validate_item(&details(None)).expect("missing consumer appid");
     }
 }
