@@ -24,8 +24,9 @@ nix profile add github:eva828/tml-workshop
 
 ```bash
 tml-workshop info <ITEMID/SLUG>
-tml-workshop versions <ITEMID/SLUG> --limit 5
-tml-workshop download <ITEMID/SLUG> --extract
+tml-workshop versions <ITEMID/SLUG> --limit 5   # VERSION / MANIFEST ID / UPDATED
+tml-workshop download <ITEMID/SLUG>             # ./output/<modname>.tmod
+tml-workshop download <ITEMID/SLUG> --extract   # ./output/<modname>.tmod/ に展開
 tml-workshop localize <ITEMID/SLUG> --culture ja-JP --format json
 ```
 
