@@ -6,13 +6,13 @@ pub use steam_vent_cdn::error::SteamVentError;
 #[derive(Error, Debug)]
 pub enum Error {
     /// Steam / CDN API との通信に失敗した。
-    #[error("CDN / Steam API error: {0}")]
+    #[error("CDN / Steam API error")]
     Cdn(#[from] SteamVentError),
     /// `.tmod` の読み込み・解析に失敗した。
     #[error(".tmod file error")]
     Tmod(#[from] TmodError),
     /// ローカライズのカルチャ判定または HJSON パースに失敗した。
-    #[error("Localization file error")]
+    #[error("localization file error")]
     Localization(#[from] LocalizationError),
     /// マニフェストに対象の `.tmod` が含まれていない。
     #[error("no .tmod entry found in manifest {0}")]
@@ -21,7 +21,7 @@ pub enum Error {
     #[error("no localization file found for culture {0}")]
     LocalizationNotFound(String),
     /// ローカライズファイルの HJSON パースに失敗した。
-    #[error("failed to parse localization '{path}': {source}")]
+    #[error("failed to parse localization '{path}'")]
     LocalizationParse {
         /// 失敗したファイルのパス。
         path: String,
@@ -38,6 +38,21 @@ pub enum Error {
 }
 
 impl Error {
+    /// `Display` の概要に、[`source`](std::error::Error::source) の連鎖を続けた文字列を返す。
+    ///
+    /// ライブラリ利用者が原因まで含めて表示したい場合に使う。CLI はこの形式で出力する。
+    pub fn describe(&self) -> String {
+        use std::error::Error as _;
+
+        let mut text = format!("error: {self}\n");
+        let mut source = self.source();
+        while let Some(cause) = source {
+            text.push_str(&format!("  caused by: {cause}\n"));
+            source = cause.source();
+        }
+        text
+    }
+
     /// 対象のWorkshopアイテムが公開されていない（非公開・削除等）ために失敗したかを返す。
     ///
     /// この場合、翻訳ファイル（hjson）の更新は可能だがバージョン等の情報は取得できない。
@@ -98,6 +113,8 @@ pub enum LocalizationError {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use super::*;
 
     #[test]
@@ -125,7 +142,38 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "failed to parse localization 'Localization/ja-JP.hjson': HJSON parse error"
+            "failed to parse localization 'Localization/ja-JP.hjson'"
+        );
+        assert_eq!(
+            error.source().expect("source").to_string(),
+            "HJSON parse error"
+        );
+    }
+
+    #[test]
+    fn io_error_message_keeps_the_cause_in_source() {
+        let error = Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        ));
+        assert_eq!(error.to_string(), "I/O error");
+        assert_eq!(error.source().expect("source").to_string(), "denied");
+    }
+
+    #[test]
+    fn describe_appends_the_source_chain() {
+        let error = Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        ));
+        assert_eq!(error.describe(), "error: I/O error\n  caused by: denied\n");
+
+        let error = Error::Cdn(SteamVentError::Workshop(
+            steam_vent_cdn::error::WorkshopError::ItemNotFoundBySlug("no-such-mod".into()),
+        ));
+        assert_eq!(
+            error.describe(),
+            "error: CDN / Steam API error\n  caused by: Workshop error\n  caused by: No workshop item found with slug 'no-such-mod'\n"
         );
     }
 }
