@@ -53,8 +53,8 @@ pub enum Command {
     Versions(VersionsArgs),
     /// Download a .tmod file from a workshop item
     #[command(
-        long_about = "Download a .tmod file from a workshop item.\n\n--version and --manifest-id are mutually exclusive. The output path is a template; invalid path characters are errors. --extract writes every entry under <modname>/ next to the output file.",
-        after_long_help = "Examples:\n  tml-workshop download ExternalLocalizer\n  tml-workshop download ExternalLocalizer --version 0.1.14.11\n  tml-workshop download ExternalLocalizer --manifest-id 6272043491709940234\n  tml-workshop download ExternalLocalizer -o './output/{itemid}/{modversion}.tmod' --extract"
+        long_about = "Download a .tmod file from a workshop item.\n\n--version and --manifest-id are mutually exclusive. The output path is a template; invalid path characters are errors.\n\nWithout --extract the rendered path is the .tmod file, and a trailing separator means a directory to save <modname>.tmod into.\n\nWith --extract the rendered path (trailing separators removed) is the directory to unpack into, and the .tmod itself is downloaded to the system temporary directory and removed afterwards. Entries whose name is absolute on the current platform or contains '..' are rejected.\n\n--version looks up a generation with that mod version; the newest 4 generations are checked first. Steam history can contain reverts, so older versions may resolve to an earlier generation.",
+        after_long_help = "Examples:\n  tml-workshop download ExternalLocalizer\n  tml-workshop download ExternalLocalizer --version 0.1.14.11\n  tml-workshop download ExternalLocalizer --manifest-id 6272043491709940234\n  tml-workshop download ExternalLocalizer -o './ext/{modname}/'\n  tml-workshop download ExternalLocalizer --extract\n  tml-workshop download ExternalLocalizer -o './ext/{modname}' --extract"
     )]
     Download(DownloadArgs),
     /// Dump the localization files of a workshop item's mod
@@ -142,7 +142,7 @@ pub struct DownloadArgs {
         group = "version_spec",
         value_name = "VERSION",
         help = "Download the .tmod for this mod version",
-        long_help = "Download the .tmod for this mod version. Cannot be combined with --manifest-id."
+        long_help = "Download the .tmod for this mod version. Cannot be combined with --manifest-id.\n\nThe search returns a generation with this version. The newest 4 generations are checked first, so recent versions resolve to the newest build; older versions may resolve to an earlier generation when reverts exist. The same version string can map to different builds, so use 'versions' and --manifest-id when an exact build matters. If no generation matches, every generation in the history is checked, which can take a while on long histories."
     )]
     pub version: Option<String>,
 
@@ -164,7 +164,7 @@ pub struct DownloadArgs {
         default_value = "./output/{modname}.tmod",
         value_name = "TEMPLATE",
         help = "Output path template. Supported placeholders: {modname}, {modversion}, {itemid}, {manifestid}",
-        long_help = "Output path template. Placeholders: {modname}, {modversion}, {itemid}, {manifestid}. Default: ./output/{modname}.tmod. Values with invalid path characters are rejected."
+        long_help = "Output path template. Placeholders: {modname}, {modversion}, {itemid}, {manifestid}. Default: ./output/{modname}.tmod. Without --extract a trailing separator makes the path a directory that receives <modname>.tmod; with --extract the path is the directory to unpack into (the .tmod goes to the system temporary directory). Values with invalid path characters are rejected."
     )]
     pub output: String,
 
@@ -172,7 +172,7 @@ pub struct DownloadArgs {
     #[arg(
         long,
         help = "Extract the .tmod contents into the output directory",
-        long_help = "Extract the .tmod contents into a directory named after the mod next to the output file. Entry names that are absolute on the current platform or contain '..' are rejected."
+        long_help = "Extract the .tmod contents into the directory given by -o and do not keep the .tmod. With the default -o this is ./output/<modname>.tmod/ (a directory whose name keeps the .tmod suffix). The download is written to the system temporary directory (TMPDIR) and removed afterwards, so point TMPDIR at a disk-backed path when extracting large mods. Entry names that are absolute on the current platform or contain '..' are rejected. Ctrl-C works during download and extraction; if extraction is interrupted or fails, files already written remain in the directory."
     )]
     pub extract: bool,
 }

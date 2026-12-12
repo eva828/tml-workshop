@@ -8,6 +8,7 @@ pub mod versions;
 pub use args::ItemSpec;
 
 use std::fmt;
+use std::path::Path;
 
 use progress::Progress;
 use tml_workshop::{CdnCache, Error, ItemId, ManifestId, Version, WorkshopClient};
@@ -42,6 +43,11 @@ impl std::error::Error for CliError {
             CliError::Message(_) | CliError::Interrupted => None,
         }
     }
+}
+
+/// パスの操作が失敗したことを、対象のパスと原因付きで伝える。
+pub fn io_error(action: &str, path: &Path, source: std::io::Error) -> CliError {
+    CliError::Message(format!("failed to {action} {}: {source}", path.display()))
 }
 
 impl From<Error> for CliError {
