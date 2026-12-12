@@ -48,7 +48,8 @@ pub enum Command {
     Info(InfoArgs),
     /// List the mod versions of a workshop item
     #[command(
-        long_about = "List the mod versions of a workshop item.\n\nVersions are resolved from .tmod headers, so long histories take time."
+        long_about = "List the mod versions of a workshop item.\n\nEach row shows the mod version, the Steam manifest ID, and the update date (UTC). Versions are resolved from .tmod headers, so long histories take time. The MANIFEST ID can be passed to 'download --manifest-id'.\n\nSteam change history can contain reverts, so the listed versions are not monotonic; the same version may appear more than once with different MANIFEST IDs. Entries without a manifest, repeated manifests, and generations without a .tmod are skipped.",
+        after_long_help = "Examples:\n  tml-workshop versions ExternalLocalizer\n  tml-workshop versions ExternalLocalizer --limit 5"
     )]
     Versions(VersionsArgs),
     /// Download a .tmod file from a workshop item
@@ -115,8 +116,8 @@ pub struct VersionsArgs {
     #[arg(
         short,
         long,
-        help = "Maximum number of versions to list",
-        long_help = "Maximum number of versions to list. If omitted, every available version is listed."
+        help = "Maximum number of change-history entries to fetch",
+        long_help = "Maximum number of Steam change-history entries to fetch. Entries without a manifest, repeated manifests, and generations without a .tmod are skipped, so fewer rows may be printed. If omitted, the whole history is fetched."
     )]
     pub limit: Option<u32>,
 }
